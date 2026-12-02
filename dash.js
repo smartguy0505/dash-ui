@@ -5709,7 +5709,7 @@
   // a line that held only escape codes (a shell's "\x1b[2K\r" before it draws its prompt again) is no line; an empty one is
   const visibleLine = (text) => text === '' || plainText(text) !== '';
   // what comes from a device, cut into lines where they end (\n, \r\n or \r, also when the end is cut across two pieces).
-  // Bytes are UTF-8 and may be cut anywhere, even inside a character (one that can't be read becomes �). push(chunk) gives
+  // Bytes are UTF-8 and may be cut anywhere, even inside a character (one that can't be read becomes U+FFFD). push(chunk) gives
   // the lines that ended; part is the one that hasn't; take() gives it and starts again. One longer than maxLine goes on
   // in the next. (Dash.console and Dash.serial)
   const lineCutter = (maxLine = 4096) => {
@@ -5719,7 +5719,7 @@
         let s;
         if (typeof chunk === 'string') s = chunk;
         else {
-          decoder ||= new TextDecoder('utf-8'); // (not fatal: a broken byte becomes �; stream: a character cut in two waits for its end)
+          decoder ||= new TextDecoder('utf-8'); // (not fatal: a broken byte becomes U+FFFD; stream: a character cut in two waits for its end)
           s = decoder.decode(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk, { stream: true });
         }
         if (!s) return [];
