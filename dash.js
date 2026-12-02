@@ -1,4 +1,4 @@
-/* dash-ui 1.20.0 helpers: formatting, small HTML builders, charts, toasts, fetch and polling for the dashboards.
+/* dash-ui 1.20.1 helpers: formatting, small HTML builders, charts, toasts, fetch and polling for the dashboards.
    A plain script with no dependencies: a script tag for dash.js in <head> gives window.Dash, and puts the
    saved light/dark choice on the page before it paints. In Node, require('./dash.js') returns the same object
    (the parts that need a page are skipped). MIT licence, (c) 2026 Smart Guy, https://github.com/smartguy0505/dash-ui
@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
   const hasDom = typeof document !== 'undefined';
-  const Dash = { version: '1.20.0', config: { loginUrl: null, themeKey: 'dash.theme', sideKey: 'dash.side', privacyKey: 'dash.private', csp: false } };
+  const Dash = { version: '1.20.1', config: { loginUrl: null, themeKey: 'dash.theme', sideKey: 'dash.side', privacyKey: 'dash.private', csp: false } };
 
   // ---- basics
 
@@ -5782,7 +5782,7 @@
       back = -1;
       draft = '';
       input.value = '';
-      if (echo) log.add({ ...stamp(text), source: '>' });
+      if (echo) { flush(); log.add({ ...stamp(text), source: '>' }); } // (a prompt waiting for its end shows first)
       try {
         await onSend(text + eol);
       } catch (err) {
@@ -5801,7 +5801,7 @@
     }, { signal });
     const handle = {
       el: node, log, write,
-      add: (x) => log.add(x),
+      add: (x) => { flush(); log.add(x); }, // what came before shows before it, also a line not ended yet
       clear() { cut.reset(); clearTimeout(quiet); log.clear(); },
       ready(on = true, why = '') { hold(on, why); },
       get isReady() { return open; },
@@ -5872,6 +5872,7 @@
       want = false; // it ended by itself
       await writes;
       try { await port.close(); } catch { /* gone already */ }
+      if (port !== given) port = null; // asked for again next time: a board plugged back in can be another port
       set('closed', `The device went away${lastError ? ` (${messageOf(lastError)})` : ''}`);
     };
     const open = async ({ ask = true } = {}) => {
@@ -5894,6 +5895,7 @@
         if (signals) await port.setSignals(signals);
       } catch (err) {
         if (port.readable || port.writable) try { await port.close(); } catch { /* not open */ }
+        if (port !== given) port = null; // (asked for again next time: it may be gone, or another page's)
         if (mine === round) set('closed', messageOf(err));
         return false;
       }

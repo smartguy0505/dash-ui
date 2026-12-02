@@ -141,8 +141,9 @@
           const usbTerm = Dash.console('usb-console', { height: 200, ready: false, note: 'Not connected', onSend: (line) => board.send(line) });
           const connect = (port) => {
             if (board && board.state === 'open') board.close();
-            board = Dash.serial({ baudRate: 115200, port, onData: (bytes) => usbTerm.write(bytes),
-              onState: (state, why) => { usbTerm.ready(state === 'open', why || 'Not connected'); Dash.render('usb-state', Dash.esc(why || { open: 'Connected', opening: 'Choosing a port…', closed: 'Not connected' }[state] || state)); } });
+            // a new one each time: the browser asks which port again, and the one let go of has nothing more to say
+            const mine = board = Dash.serial({ baudRate: 115200, port, onData: (bytes) => usbTerm.write(bytes),
+              onState: (state, why) => { if (mine !== board) return; usbTerm.ready(state === 'open', why || 'Not connected'); Dash.render('usb-state', Dash.esc(why || { open: 'Connected', opening: 'Choosing a port…', closed: 'Not connected' }[state] || state)); } });
             board.open(); // first thing in the click: the browser asks which port only then
           };
           document.getElementById('usb-real').addEventListener('click', () => connect());
@@ -150,7 +151,7 @@
         </script>
       </example>
       <ul>
-        <li><b>Opening</b>: <code>.open()</code> asks the reader which port, so call it first thing in a click, with nothing awaited before it. Once chosen, <code>.open()</code> again asks nothing. <code>.open({ ask: false })</code> takes the first port this page was allowed before, with no click. <code>filters: [{ usbVendorId: 0x0483 }]</code> shows only those boards in the chooser. <code>dataBits</code>, <code>stopBits</code>, <code>parity</code>, <code>flowControl</code> and <code>bufferSize</code> go to the port as they are.</li>
+        <li><b>Opening</b>: <code>.open()</code> asks the reader which port, so call it first thing in a click, with nothing awaited before it. Once chosen, <code>.open()</code> again asks nothing, unless the board went away or the port wouldn’t open: then it asks again. To let the reader choose another port, make a new <code>Dash.serial</code>, as above. <code>.open({ ask: false })</code> takes the first port this page was allowed before, with no click. <code>filters: [{ usbVendorId: 0x0483 }]</code> shows only those boards in the chooser. <code>dataBits</code>, <code>stopBits</code>, <code>parity</code>, <code>flowControl</code> and <code>bufferSize</code> go to the port as they are.</li>
         <li><b>A board that resets</b>: many boards restart when a port opens (DTR goes on). <code>signals: { dataTerminalReady: false, requestToSend: false }</code> sets them right after it opens; whether that is soon enough depends on the board.</li>
         <li><b>What comes</b>: <code>onData(bytes)</code> as it comes, for a console’s <code>.write</code>. <code>onLine(text, value)</code> a line at a time, cut where it ends, with <code>value</code> the line read as JSON when it is JSON: a board that prints <code>{"temp":21.4}</code> once a second can feed a <a href="#reading"><code>Dash.reading</code></a> straight away.</li>
         <li><b>Sending</b>: <code>.send(text or bytes)</code>, one after another; it fails with “Not connected” when the port isn’t open. <code>.close()</code> lets go of the port; a board that is unplugged closes it, and <code>onState('closed', 'The device went away')</code> says so.</li>

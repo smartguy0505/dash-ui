@@ -11,10 +11,10 @@
 <script src="../dash.js"></script>
 </head>
 <body>
-<!-- dash-ui 1.20.0 docs, written by tools/docs.mjs from docs-src/devices.html: edit that, not this -->
+<!-- dash-ui 1.20.1 docs, written by tools/docs.mjs from docs-src/devices.html: edit that, not this -->
 <header class="topbar">
   <button type="button" class="icon-btn docs-menu" data-toggle-side aria-label="Pages"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
-  <a class="brand" href="./"><span class="mark">d</span><h1>dash-ui</h1></a><span class="tag plain docs-version">1.20.0</span>
+  <a class="brand" href="./"><span class="mark">d</span><h1>dash-ui</h1></a><span class="tag plain docs-version">1.20.1</span>
   <div class="top-right">
     <label class="search docs-search"><span class="sr-only">Search the docs</span><svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5" stroke="currentColor" stroke-width="1.6"/><path d="m11 11 3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><input class="input" type="search" id="docs-search" placeholder="Search" aria-keyshortcuts="/"><kbd class="docs-key">/</kbd></label>
     <div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-set="system">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></div>
@@ -260,8 +260,9 @@
   const usbTerm = Dash.console('usb-console', { height: 200, ready: false, note: 'Not connected', onSend: (line) => board.send(line) });
   const connect = (port) => {
     if (board && board.state === 'open') board.close();
-    board = Dash.serial({ baudRate: 115200, port, onData: (bytes) => usbTerm.write(bytes),
-      onState: (state, why) => { usbTerm.ready(state === 'open', why || 'Not connected'); Dash.render('usb-state', Dash.esc(why || { open: 'Connected', opening: 'Choosing a port…', closed: 'Not connected' }[state] || state)); } });
+    // a new one each time: the browser asks which port again, and the one let go of has nothing more to say
+    const mine = board = Dash.serial({ baudRate: 115200, port, onData: (bytes) => usbTerm.write(bytes),
+      onState: (state, why) => { if (mine !== board) return; usbTerm.ready(state === 'open', why || 'Not connected'); Dash.render('usb-state', Dash.esc(why || { open: 'Connected', opening: 'Choosing a port…', closed: 'Not connected' }[state] || state)); } });
     board.open(); // first thing in the click: the browser asks which port only then
   };
   document.getElementById('usb-real').addEventListener('click', () => connect());
@@ -297,8 +298,9 @@
   const usbTerm = Dash.console(&#39;usb-console&#39;, { height: 200, ready: false, note: &#39;Not connected&#39;, onSend: (line) =&gt; board.send(line) });
   const connect = (port) =&gt; {
     if (board &amp;&amp; board.state === &#39;open&#39;) board.close();
-    board = Dash.serial({ baudRate: 115200, port, onData: (bytes) =&gt; usbTerm.write(bytes),
-      onState: (state, why) =&gt; { usbTerm.ready(state === &#39;open&#39;, why || &#39;Not connected&#39;); Dash.render(&#39;usb-state&#39;, Dash.esc(why || { open: &#39;Connected&#39;, opening: &#39;Choosing a port…&#39;, closed: &#39;Not connected&#39; }[state] || state)); } });
+    // a new one each time: the browser asks which port again, and the one let go of has nothing more to say
+    const mine = board = Dash.serial({ baudRate: 115200, port, onData: (bytes) =&gt; usbTerm.write(bytes),
+      onState: (state, why) =&gt; { if (mine !== board) return; usbTerm.ready(state === &#39;open&#39;, why || &#39;Not connected&#39;); Dash.render(&#39;usb-state&#39;, Dash.esc(why || { open: &#39;Connected&#39;, opening: &#39;Choosing a port…&#39;, closed: &#39;Not connected&#39; }[state] || state)); } });
     board.open(); // first thing in the click: the browser asks which port only then
   };
   document.getElementById(&#39;usb-real&#39;).addEventListener(&#39;click&#39;, () =&gt; connect());
@@ -333,15 +335,16 @@
   <span class="c-key">const</span> usbTerm = <span class="c-fn">Dash</span>.console(<span class="c-str">&#39;usb-console&#39;</span>, { height: <span class="c-num">200</span>, ready: <span class="c-key">false</span>, note: <span class="c-str">&#39;Not connected&#39;</span>, onSend: (line) =&gt; board.send(line) });
   <span class="c-key">const</span> connect = (port) =&gt; {
     <span class="c-key">if</span> (board &amp;&amp; board.state === <span class="c-str">&#39;open&#39;</span>) board.close();
-    board = <span class="c-fn">Dash</span>.serial({ baudRate: <span class="c-num">115200</span>, port, onData: (bytes) =&gt; usbTerm.write(bytes),
-      onState: (state, why) =&gt; { usbTerm.ready(state === <span class="c-str">&#39;open&#39;</span>, why || <span class="c-str">&#39;Not connected&#39;</span>); <span class="c-fn">Dash</span>.render(<span class="c-str">&#39;usb-state&#39;</span>, <span class="c-fn">Dash</span>.esc(why || { open: <span class="c-str">&#39;Connected&#39;</span>, opening: <span class="c-str">&#39;Choosing a port…&#39;</span>, closed: <span class="c-str">&#39;Not connected&#39;</span> }[state] || state)); } });
+    <span class="c-com">// a new one each time: the browser asks which port again, and the one let go of has nothing more to say</span>
+    <span class="c-key">const</span> mine = board = <span class="c-fn">Dash</span>.serial({ baudRate: <span class="c-num">115200</span>, port, onData: (bytes) =&gt; usbTerm.write(bytes),
+      onState: (state, why) =&gt; { <span class="c-key">if</span> (mine !== board) <span class="c-key">return</span>; usbTerm.ready(state === <span class="c-str">&#39;open&#39;</span>, why || <span class="c-str">&#39;Not connected&#39;</span>); <span class="c-fn">Dash</span>.render(<span class="c-str">&#39;usb-state&#39;</span>, <span class="c-fn">Dash</span>.esc(why || { open: <span class="c-str">&#39;Connected&#39;</span>, opening: <span class="c-str">&#39;Choosing a port…&#39;</span>, closed: <span class="c-str">&#39;Not connected&#39;</span> }[state] || state)); } });
     board.open(); <span class="c-com">// first thing in the click: the browser asks which port only then</span>
   };
   document.getElementById(<span class="c-str">&#39;usb-real&#39;</span>).addEventListener(<span class="c-str">&#39;click&#39;</span>, () =&gt; connect());
   document.getElementById(<span class="c-str">&#39;usb-fake&#39;</span>).addEventListener(<span class="c-str">&#39;click&#39;</span>, () =&gt; connect(standIn()));
 &lt;/<span class="c-tag">script</span>&gt;</code></pre></figure>
       <ul>
-        <li><b>Opening</b>: <code>.open()</code> asks the reader which port, so call it first thing in a click, with nothing awaited before it. Once chosen, <code>.open()</code> again asks nothing. <code>.open({ ask: false })</code> takes the first port this page was allowed before, with no click. <code>filters: [{ usbVendorId: 0x0483 }]</code> shows only those boards in the chooser. <code>dataBits</code>, <code>stopBits</code>, <code>parity</code>, <code>flowControl</code> and <code>bufferSize</code> go to the port as they are.</li>
+        <li><b>Opening</b>: <code>.open()</code> asks the reader which port, so call it first thing in a click, with nothing awaited before it. Once chosen, <code>.open()</code> again asks nothing, unless the board went away or the port wouldn’t open: then it asks again. To let the reader choose another port, make a new <code>Dash.serial</code>, as above. <code>.open({ ask: false })</code> takes the first port this page was allowed before, with no click. <code>filters: [{ usbVendorId: 0x0483 }]</code> shows only those boards in the chooser. <code>dataBits</code>, <code>stopBits</code>, <code>parity</code>, <code>flowControl</code> and <code>bufferSize</code> go to the port as they are.</li>
         <li><b>A board that resets</b>: many boards restart when a port opens (DTR goes on). <code>signals: { dataTerminalReady: false, requestToSend: false }</code> sets them right after it opens; whether that is soon enough depends on the board.</li>
         <li><b>What comes</b>: <code>onData(bytes)</code> as it comes, for a console’s <code>.write</code>. <code>onLine(text, value)</code> a line at a time, cut where it ends, with <code>value</code> the line read as JSON when it is JSON: a board that prints <code>{"temp":21.4}</code> once a second can feed a <a href="#reading"><code>Dash.reading</code></a> straight away.</li>
         <li><b>Sending</b>: <code>.send(text or bytes)</code>, one after another; it fails with “Not connected” when the port isn’t open. <code>.close()</code> lets go of the port; a board that is unplugged closes it, and <code>onState('closed', 'The device went away')</code> says so.</li>

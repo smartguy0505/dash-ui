@@ -136,14 +136,25 @@
     'led on': () => { board.PA5 = 1; pins.update(pins.pins.map((p) => (p.name === 'PA5' ? { ...p, value: 1 } : p))); return 'LED is \u001b[32mon\u001b[0m'; },
     'led off': () => { board.PA5 = 0; pins.update(pins.pins.map((p) => (p.name === 'PA5' ? { ...p, value: 0 } : p))); return 'LED is off'; },
   };
-  // a real board on USB (Web Serial, in Chrome and Edge): while it is connected, the console is its; the pins stay made up
-  const usb = Dash.serial({ baudRate: 115200, onData: (bytes) => term.write(bytes), onState: (state, why) => {
+  // a real board on USB (Web Serial, in Chrome and Edge): while it is connected, the console is its; the pins stay made up.
+  // Each Connect makes a new one, so that the browser asks which port each time. Disconnect lets go of it at once: it goes on
+  // closing by itself, and has nothing more to say here.
+  let usb = null;
+  const showUsb = (state, why = '') => {
     document.getElementById('usb').textContent = state === 'open' ? 'Disconnect' : 'Connect a real board';
     Dash.render('usb-note', Dash.esc(state === 'open' ? 'a real board, at 115200 baud' : state === 'opening' ? 'choosing a port…' : `${why ? why + '; ' : ''}made up: help, led on, led off, temp`));
-    if (state === 'open') term.add({ text: 'connected to a real board', level: 'info' });
-  } });
-  document.getElementById('usb').addEventListener('click', () => (usb.state === 'open' ? usb.close() : usb.open()));
-  const term = Dash.console('term', { height: 240, onSend: (text) => (usb.state === 'open' ? usb.send(text) : fake(null, 60).then(() => {
+  };
+  const connectUsb = () => {
+    if (usb && (usb.state === 'open' || usb.state === 'opening')) { const old = usb; usb = null; old.close(); showUsb('closed'); return; }
+    const mine = usb = Dash.serial({ baudRate: 115200, onData: (bytes) => term.write(bytes), onState: (state, why) => {
+      if (mine !== usb) return;
+      showUsb(state, why);
+      if (state === 'open') term.add({ text: 'connected to a real board', level: 'info' });
+    } });
+    usb.open(); // first thing in the click: the browser asks only then
+  };
+  document.getElementById('usb').addEventListener('click', connectUsb);
+  const term = Dash.console('term', { height: 240, onSend: (text) => (usb && usb.state === 'open' ? usb.send(text) : fake(null, 60).then(() => {
     const ask = text.trim(), a = answers[ask];
     setTimeout(() => term.write(`${a === undefined ? '\u001b[31munknown command:\u001b[0m ' + ask : typeof a === 'function' ? a() : a}\r\n> `), 120);
   })) });

@@ -2,6 +2,15 @@
 
 Dashboards keep a copy of `dash.css` and `dash.js`; the first line of each file says which version it is. Versions only add things: a page that worked with an older copy works the same with a newer one.
 
+## 1.20.1 (2026-12-02)
+
+Fixes found by using what 1.20.0 added, still with stand-ins only (no real board).
+
+- `Dash.serial` lets go of a port that went away, or that wouldn't open, so the next `open()` asks which port again. A board plugged back in can come back as another port; 1.20.0 kept the old one, and every Connect after failed until the page was reloaded. A port the page gave (`port:`) is kept.
+- `Dash.console`: a line added by the page (`.add`), or sent by the reader, comes after a prompt still waiting for its end; before, the prompt came after it, and a board's first line was joined to the prompt.
+- `examples/devices.html`: each "Connect a real board" makes a new `Dash.serial`, so the browser asks which port each time; Disconnect lets go at once. Before, a second Connect while the first was still closing did nothing.
+- The docs' USB example: a connection let go of has nothing more to say to the page.
+
 ## 1.20.0 (2026-12-02)
 
 Talking to devices. **Not tried on a real device or a real broker yet**: `Dash.serial` was tried against a strict stand-in for the browser's serial ports, `Dash.mqtt` against a broker written for the tests, its packets compared byte for byte with the layouts of MQTT 3.1.1.
@@ -11,7 +20,7 @@ Talking to devices. **Not tried on a real device or a real broker yet**: `Dash.s
 - `examples/agent.py`: a Linux box's `GET /status` (CPU, memory, disk, temperatures, network, uptime) with Python's standard library alone, read-only, on 127.0.0.1 unless told otherwise, with a token and CORS when asked. `examples/linux.html` is its page; opened without the agent, it shows a made-up box and says so.
 - `examples/devices.html`: "Connect a real board" gives the console to a board on USB.
 - The docs' Devices page: a board on USB (live, with a stand-in board), MQTT, and the agent.
-- `Dash.console` cuts lines with the same code as `Dash.serial`; it reads as before.
+- `Dash.console` cuts lines with the same code as `Dash.serial`. One thing reads differently: an empty write between a `\r` and its `\n` no longer ends a second, empty line.
 
 ## 1.19.0 (2026-12-02)
 

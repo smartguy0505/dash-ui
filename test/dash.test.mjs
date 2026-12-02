@@ -884,7 +884,8 @@ test('1.20: examples/agent.py: /status as JSON, the token asked for, its four fi
       let out = '';
       agent.stdout.on('data', (d) => { out += d; const m = out.match(/http:\/\/[^\s]+/); if (m) ok(m[0]); });
       agent.on('exit', (code) => no(new Error('the agent stopped: ' + code)));
-      setTimeout(() => no(new Error('the agent didn’t start')), 5000);
+      const late = setTimeout(() => no(new Error('the agent didn’t start')), 5000);
+      agent.stdout.on('data', () => { if (/http:\/\//.test(out)) clearTimeout(late); });
     });
     const get = (path, headers = {}) => fetch(base + path, { headers });
     assert.equal((await get('status')).status, 401);

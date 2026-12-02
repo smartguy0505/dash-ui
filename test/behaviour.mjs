@@ -5581,12 +5581,17 @@ let reference;
     await tab.click('#connect');
     await until(tab, () => board.state === 'open');
     out.push(await logOf(tab), await tab.evaluate(() => [ports[0].signals.join(), term.isReady]));
-    const empty = await tab.evaluate(() => { term.write('x\r'); term.write(''); term.write('\n'); const l = term.log.lines.map((x) => x.text); term.clear(); return l; }); // an empty write keeps the \r's end
+    // an empty write keeps the \r's end; a line added by the page, or sent by the reader, comes after a prompt still waiting for its end
+    await tab.evaluate(() => { term.write('x\r'); term.write(''); term.write('\n'); term.write('> '); term.add({ text: 'note' }); term.write('$ '); });
+    await tab.locator('#term .console-send input').fill('hi');
+    await tab.keyboard.press('Enter');
+    await until(tab, () => ports[0].written.join('') === 'hi\n');
+    const empty = await tab.evaluate(() => { const l = term.log.lines.map((x) => x.text); term.clear(); ports[0].written.length = 0; return l; });
     await tab.evaluate(() => { const p = ports[0]; p.say('boot ok\r'); p.say(new Uint8Array([0x0a, 0x7b, 0x22, 0x74, 0x22, 0x3a, 0x32, 0x31, 0x2e, 0x35, 0x2c, 0x22, 0x75, 0x22, 0x3a, 0x22, 0xc2])); p.say(new Uint8Array([0xb0, 0x43, 0x22, 0x7d, 0x0a, 0x3e, 0x20])); });
     await tab.waitForTimeout(450);
     out.push(await tab.evaluate(() => lines.join(' / ')), await tab.locator('#term .log-text').evaluateAll((ls) => ls.map((l) => l.textContent).join(' / ')), empty);
     return is(out, [false, 'state opening | state closed: Must be handling a user gesture to show a permission request.',
-      'state opening | asked | A open 9600 | state open', ['{"dataTerminalReady":false}', true], 'boot ok / ={"t":21.5,"u":"°C"}', 'boot ok / {"t":21.5,"u":"°C"} / > ', ['x']]);
+      'state opening | asked | A open 9600 | state open', ['{"dataTerminalReady":false}', true], 'boot ok / ={"t":21.5,"u":"°C"}', 'boot ok / {"t":21.5,"u":"°C"} / > ', ['x', '> ', 'note', '$ ', 'hi']]);
   });
 
   await test('serial: writes go one after another, in order; a framing error doesn’t close it; a slip in the page’s onLine doesn’t stop the reading', async (tab) => {
@@ -5626,6 +5631,86 @@ let reference;
     out.push(await tab.evaluate(() => ports[0].written.length));
     return is(out, [['closed', 'Not connected'], 'A cancel | A close | state closed', 'Not connected', 'state opening | A open 9600 | state open', ['closed', false],
       'A close | state closed: The device went away (The device has been lost.)', 'Not connected', 0]);
+  });
+
+  await test('serial: a port that went away, or that won’t open, is asked for again; a port of the page’s own is kept', async (tab) => {
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    await logOf(tab);
+    await tab.evaluate(() => { ports[0].unplug(); window.choose = 1; }); // plugged back in, it is another port
+    await until(tab, () => board.state === 'closed');
+    await tab.waitForTimeout(50);
+    const out = [await logOf(tab)];
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    out.push(await logOf(tab));
+    await tab.evaluate(() => board.close().then(() => { ports[1].gone = true; })); // taken out while closed
+    await logOf(tab);
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'closed');
+    out.push(await logOf(tab));
+    await tab.evaluate(() => { ports[1].gone = false; });
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    out.push(await logOf(tab));
+    await tab.evaluate(() => board.close());
+    // one the page gave is the page's: kept, even when it won't open
+    out.push(await tab.evaluate(async () => {
+      const mine = ports[1], s = Dash.serial({ port: mine });
+      window.choose = null; // (were it asked, nothing would be picked)
+      log.length = 0;
+      mine.gone = true;
+      const first = await s.open();
+      mine.gone = false;
+      const second = await s.open();
+      const kept = s.port === mine;
+      await s.close();
+      return [first, second, kept, log.filter((l) => l.startsWith('asked')).length];
+    }));
+    return is(out, ['A close | state closed: The device went away (The device has been lost.)', 'state opening | asked | B open 9600 | state open',
+      'state opening | state closed: Failed to open serial port.', 'state opening | asked | B open 9600 | state open', [false, true, true, 0]]);
+  });
+
+  await test('serial: examples/devices.html gives its console to a board, and takes it back', async (tab) => {
+    await tab.context().addInitScript(() => {
+      // just enough of a port for the page: it answers 'led on', and remembers what it was sent
+      const enc = new TextEncoder();
+      const make = () => {
+        const p = { written: [], readable: null, writable: null, async open() {
+          p.readable = new ReadableStream({ start: (c) => { p.ctrl = c; }, cancel: () => { p.readable = null; } });
+          p.writable = new WritableStream({ write: (c) => { const t = new TextDecoder().decode(c); p.written.push(t); if (t.trim() === 'led on') p.ctrl.enqueue(enc.encode('PA5 high\r\n')); } });
+          p.ctrl && setTimeout(() => p.ctrl.enqueue(enc.encode('real board here\r\n')), 30);
+        }, async close() { await new Promise((ok) => setTimeout(ok, 150)); p.readable = null; p.writable = null; p.closed = true; } }; // (slow to close: a new one is open before it is)
+        return p;
+      };
+      window.asked = [];
+      Object.defineProperty(navigator, 'serial', { configurable: true, value: { async requestPort() { const p = make(); asked.push(p); return p; }, async getPorts() { return []; } } });
+    });
+    await tab.goto(url.replace('test/behaviour.html', 'examples/devices.html#bench'), { waitUntil: 'load' });
+    await tab.click('#usb');
+    await until(tab, () => document.querySelector('#usb').textContent === 'Disconnect');
+    await tab.waitForTimeout(100);
+    const texts = () => tab.locator('#term .log-text').evaluateAll((l) => l.map((x) => x.textContent));
+    await tab.locator('#term .console-send input').fill('led on');
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(200);
+    const out = [await tab.locator('#usb-note').innerText(), (await texts()).slice(-4), await tab.evaluate(() => asked[0].written.join(''))];
+    await tab.click('#usb');
+    await until(tab, () => document.querySelector('#usb').textContent === 'Connect a real board');
+    await tab.locator('#term .console-send input').fill('help');
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(500);
+    out.push(await tab.locator('#usb-note').innerText(), (await texts()).slice(-2)[0].startsWith('commands:'), await tab.evaluate(() => [asked[0].closed, asked[0].written.length]));
+    await tab.click('#usb'); // again: it asks again, and only the new one counts
+    await until(tab, () => document.querySelector('#usb').textContent === 'Disconnect');
+    await tab.click('#usb');
+    await tab.click('#usb');
+    await until(tab, () => window.asked.length === 3);
+    await tab.waitForTimeout(150);
+    out.push(await tab.evaluate(() => [asked.length, document.querySelector('#usb').textContent, document.querySelector('#usb-note').textContent, asked[1].closed, !asked[2].closed]),
+      await tab.locator('#term .console-send input').isEnabled());
+    return is(out, ['a real board, at 115200 baud', ['connected to a real board', 'real board here', 'led on', 'PA5 high'], 'led on\n',
+      'made up: help, led on, led off, temp', true, [true, 1], [3, 'Disconnect', 'a real board, at 115200 baud', true, true], true]);
   });
 
   await test('serial: the chooser closed with nothing picked says so and asks again next time; filters go to the chooser', async (tab) => {

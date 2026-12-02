@@ -24,6 +24,7 @@
   class FakePort {
     constructor(name) { this.name = name; this.isOpen = false; this.readable = null; this.writable = null; this.written = []; this.signals = []; }
     async open(o) {
+      if (this.gone) throw new DOMException('Failed to open serial port.', 'NetworkError'); // (a port that went away stays gone)
       if (this.isOpen) throw new DOMException('The port is already open.', 'InvalidStateError');
       if (!o || !(o.baudRate > 0)) throw new TypeError('baudRate is required');
       this.isOpen = true;
@@ -35,7 +36,7 @@
     fresh() { this.readable = new ReadableStream({ start: (c) => { this.ctrl = c; }, cancel: () => { this.readable = null; log.push(`${this.name} cancel`); } }); }
     say(x) { this.ctrl.enqueue(typeof x === 'string' ? enc.encode(x) : x); }
     glitch() { const c = this.ctrl; this.fresh(); c.error(new DOMException('A framing error.', 'FramingError')); }
-    unplug() { const c = this.ctrl; this.readable = null; this.writable = null; c.error(new DOMException('The device has been lost.', 'NetworkError')); }
+    unplug() { const c = this.ctrl; this.gone = true; this.readable = null; this.writable = null; c.error(new DOMException('The device has been lost.', 'NetworkError')); }
     async close() {
       if (!this.isOpen || this.closing) throw new DOMException('The port is already closed.', 'InvalidStateError');
       if (this.readable?.locked || this.writable?.locked) throw new TypeError('A stream of the port is locked');
