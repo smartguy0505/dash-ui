@@ -90,7 +90,7 @@
         </script>
       </example>
       <ul>
-        <li><b>Lines</b>: one shows when it ends (<code>\n</code>, <code>\r\n</code> or <code>\r</code>, also cut across two writes); one that hasn’t ended shows after <code>idle</code> (300 ms) of quiet, as a prompt does; one longer than <code>maxLine</code> (4096) goes on in the next. Bytes are UTF-8, and may be cut anywhere, even inside a character; one that can’t be read shows as �.</li>
+        <li><b>Lines</b>: one shows when it ends (<code>\n</code>, <code>\r\n</code> or <code>\r</code>, also cut across two writes); one that hasn’t ended shows after <code>idle</code> (300 ms) of quiet, as a prompt does; one longer than <code>maxLine</code> (4096) goes on in the next. Bytes are UTF-8, and may be cut anywhere, even inside a character; one that can’t be read shows as <code>U+FFFD</code>, the replacement character.</li>
         <li><b>Safe</b>: control characters are left out, and so is a window’s title; a line that only moves the cursor (as a shell sends before it draws its prompt again) is no line. Colours show as in a log, and markup is text.</li>
         <li><b>Sending</b>: Enter calls <code>onSend(text + eol)</code> (<code>eol</code>: <code>'\n'</code>) and shows the line as “&gt; text” (<code>echo: false</code>: not). ↑ and ↓ bring back what was sent. When <code>onSend</code> fails, the console says so. <code>.ready(false, 'Not connected')</code> holds sending, with that note, until <code>.ready()</code>; the box can still be typed in.</li>
         <li>The rest is the log’s: <code>.log</code>, <code>.add(lines)</code>, <code>.clear()</code>.</li>
