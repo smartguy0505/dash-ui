@@ -97,13 +97,91 @@
       </ul>
     </section>
 
-    <section id="talking" data-nav="Talking to devices" data-terms="http https mixed content cors poll websocket web serial bluetooth">
+    <section id="talking" data-terms="http https mixed content cors poll websocket">
       <h2>Talking to devices</h2>
-      <p>The page brings the data; the kit draws it. Some things to know first:</p>
+      <p>The pieces above draw; the page brings the data. Three ways it comes, below: a board on USB (<a href="#serial"><code>Dash.serial</code></a>), devices that speak MQTT (<a href="#mqtt"><code>Dash.mqtt</code></a>), and a Linux box that answers over HTTP (<a href="#linux">the agent</a>). Some things to know first:</p>
       <ul>
-        <li><b>A Linux box</b> (or a board with a web server) can answer <code>GET /status</code> with JSON: <code>Dash.poll(() =&gt; Dash.api('/status').then(draw), 5000, { live: 'live' })</code>, or push it over a WebSocket with <a href="helpers.html#fetching"><code>Dash.socket</code></a>.</li>
-        <li><b>Served from elsewhere</b>: a page on <code>https://</code> can’t fetch <code>http://</code> or open <code>ws://</code> on a device (the browser blocks mixed content). Serve the page from the device, put both behind the same https, or use https on the device. A page on another origin can read the answer only if the device sends CORS headers (<code>Access-Control-Allow-Origin</code>).</li>
-        <li><b>A board on USB</b> (an STM32, or any board with a serial port) has no web server: the browser reaches it through Web Serial, in Chromium-based browsers only, on https or localhost, and only after a click.</li>
+        <li><b>Served from elsewhere</b>: a page on <code>https://</code> can’t fetch <code>http://</code> or open <code>ws://</code> on a device (the browser blocks mixed content). Serve the page from the device, put both behind the same https, or use https on the device. A page on another origin can read an answer only if the device sends CORS headers (<code>Access-Control-Allow-Origin</code>).</li>
         <li>What a device sends is data from outside: the builders escape it, but a page that builds HTML of its own from it has to escape it too (<code>Dash.esc</code>).</li>
+        <li>None of this has met a real device yet: <code>Dash.serial</code> was tried against a stand-in for the browser’s serial ports, <code>Dash.mqtt</code> against a broker written for the tests.</li>
       </ul>
+    </section>
+
+    <section id="serial" data-terms="Dash.serial web serial usb uart com port baud stm32 arduino esp32 dtr rts">
+      <h2>A board on USB</h2>
+      <p><code>Dash.serial({ baudRate, onData, onLine, onState })</code> talks to a board on a serial port (an STM32, an Arduino, anything with a USB–serial chip) through Web Serial: in Chrome, Edge and Opera on a computer, on <code>https://</code> or <code>localhost</code>. Elsewhere <code>.open()</code> gives <code>false</code> and says why through <code>onState('unavailable', why)</code>; it doesn’t throw.</p>
+      <example title="A board on USB, or a stand-in for one">
+        <div class="vstack">
+          <div class="row wrap"><button type="button" class="btn primary" id="usb-real">Connect a board</button><button type="button" class="btn" id="usb-fake">Try a stand-in board</button><span class="muted" id="usb-state" role="status"></span></div>
+          <div id="usb-console"></div>
+        </div>
+        <script>
+          // a stand-in with the shape of a port, so that this runs with no board: it answers each line it is sent
+          const standIn = () => {
+            let ctrl = null, readable = null, writable = null, part = '';
+            const say = (text) => ctrl && ctrl.enqueue(new TextEncoder().encode(text));
+            const answers = { help: 'commands: help, led on, led off, temp', 'led on': 'LED is \u001b[32mon\u001b[0m', 'led off': 'LED is off', temp: () => JSON.stringify({ temp: +(20 + Math.random() * 5).toFixed(1) }) };
+            return {
+              get readable() { return readable; },
+              get writable() { return writable; },
+              async open() {
+                readable = new ReadableStream({ start: (c) => { ctrl = c; setTimeout(() => say('stand-in board ready\r\n'), 200); }, cancel: () => { readable = null; } });
+                writable = new WritableStream({ write: (bytes) => {
+                  part += new TextDecoder().decode(bytes);
+                  for (let i; (i = part.indexOf('\n')) >= 0; part = part.slice(i + 1)) {
+                    const ask = part.slice(0, i).trim(), a = answers[ask];
+                    setTimeout(() => say(`${a === undefined ? 'unknown: ' + ask : typeof a === 'function' ? a() : a}\r\n`), 120);
+                  }
+                } });
+              },
+              async close() { readable = null; writable = null; },
+            };
+          };
+          let board = null;
+          const usbTerm = Dash.console('usb-console', { height: 200, ready: false, note: 'Not connected', onSend: (line) => board.send(line) });
+          const connect = (port) => {
+            if (board && board.state === 'open') board.close();
+            board = Dash.serial({ baudRate: 115200, port, onData: (bytes) => usbTerm.write(bytes),
+              onState: (state, why) => { usbTerm.ready(state === 'open', why || 'Not connected'); Dash.render('usb-state', Dash.esc(why || { open: 'Connected', opening: 'Choosing a port…', closed: 'Not connected' }[state] || state)); } });
+            board.open(); // first thing in the click: the browser asks which port only then
+          };
+          document.getElementById('usb-real').addEventListener('click', () => connect());
+          document.getElementById('usb-fake').addEventListener('click', () => connect(standIn()));
+        </script>
+      </example>
+      <ul>
+        <li><b>Opening</b>: <code>.open()</code> asks the reader which port, so call it first thing in a click, with nothing awaited before it. Once chosen, <code>.open()</code> again asks nothing. <code>.open({ ask: false })</code> takes the first port this page was allowed before, with no click. <code>filters: [{ usbVendorId: 0x0483 }]</code> shows only those boards in the chooser. <code>dataBits</code>, <code>stopBits</code>, <code>parity</code>, <code>flowControl</code> and <code>bufferSize</code> go to the port as they are.</li>
+        <li><b>A board that resets</b>: many boards restart when a port opens (DTR goes on). <code>signals: { dataTerminalReady: false, requestToSend: false }</code> sets them right after it opens; whether that is soon enough depends on the board.</li>
+        <li><b>What comes</b>: <code>onData(bytes)</code> as it comes, for a console’s <code>.write</code>. <code>onLine(text, value)</code> a line at a time, cut where it ends, with <code>value</code> the line read as JSON when it is JSON: a board that prints <code>{"temp":21.4}</code> once a second can feed a <a href="#reading"><code>Dash.reading</code></a> straight away.</li>
+        <li><b>Sending</b>: <code>.send(text or bytes)</code>, one after another; it fails with “Not connected” when the port isn’t open. <code>.close()</code> lets go of the port; a board that is unplugged closes it, and <code>onState('closed', 'The device went away')</code> says so.</li>
+        <li><code>.state</code>: <code>'closed'</code>, <code>'opening'</code>, <code>'open'</code> or <code>'unavailable'</code>; <code>.port</code>: the port; <code>.supported</code>. <code>port</code>, as an option, is one the page already has (<code>navigator.serial.getPorts()</code>), or a stand-in with the same shape, as above.</li>
+      </ul>
+    </section>
+
+    <section id="mqtt" data-terms="Dash.mqtt Dash.mqtt.match mqtt broker topic subscribe publish wildcard mosquitto websocket iot">
+      <h2>MQTT</h2>
+      <p><code>Dash.mqtt(url, { username, password, live, onState, onError })</code> talks to an MQTT broker over a WebSocket (MQTT 3.1.1, QoS 0), as Mosquitto, EMQX, HiveMQ and others offer it on a <code>ws://</code> or <code>wss://</code> port. It needs a broker, so this one isn’t live here:</p>
+      <pre class="code"><code>const mq = Dash.mqtt('wss://broker.example.org:8884/mqtt', { username: 'dash', password, live: 'live' });
+const air = {};
+mq.subscribe('greenhouse/+/air', (text, topic, msg) =&gt; {     // msg.value: the message read as JSON
+  air[topic.split('/')[1]] = msg.value;
+  draw();
+});
+fan.onclick = () =&gt; mq.publish('greenhouse/fan/set', 'on');   // false when it isn't connected: not kept for later</code></pre>
+      <ul>
+        <li><b>Topics</b>: <code>+</code> is one level, <code>#</code> all that is left, and the level above it too (<code>home/#</code> takes <code>home</code>); neither takes a topic that begins with <code>$</code>. <code>Dash.mqtt.match(filter, topic)</code> says whether one takes the other. A filter or a topic that can’t be one throws at once.</li>
+        <li><b>Messages</b>: the listener gets <code>(text, topic, msg)</code>, <code>msg</code> being <code>{ topic, text, bytes, value, retained }</code>. One longer than <code>maxMessage</code> (1 MiB, with its topic) is left out. <code>.publish(topic, payload, { retain })</code> takes text, bytes, or anything else as JSON.</li>
+        <li><b>The line</b>: after a drop it connects again (1 s, then longer, up to 30 s), under a new client id, and subscribes again; not after a wrong password or a broker that says no. <code>keepAlive</code> (60 s) pings a quiet line, and one that doesn’t answer is made again. <code>live: 'live'</code> keeps the top bar’s live status right. <code>.subscribe</code> gives a function that unsubscribes; <code>.close()</code> ends it.</li>
+        <li><b>QoS 0</b>: a message comes at most once. A message sent while it isn’t connected is lost, so a device should send its state again now and then, or keep it as a retained message.</li>
+        <li><b>A broker for it</b>: Mosquitto takes WebSockets with <code>listener 9001</code> and <code>protocol websockets</code> in its configuration. A page on https needs <code>wss://</code>.</li>
+      </ul>
+    </section>
+
+    <section id="linux" data-terms="linux raspberry pi agent status proc sys temperature cpu memory disk">
+      <h2>A Linux box</h2>
+      <p>A Linux box (a Raspberry Pi, a gateway, a server) can tell a page what it is doing. <code>examples/agent.py</code> does that with nothing but Python’s standard library: <code>GET /status</code> answers with its name, model, system, kernel, uptime, CPU, load, memory, disk, temperatures and network, as JSON, read from <code>/proc</code> and <code>/sys</code>. It changes nothing, and there is no way to run anything through it.</p>
+      <pre class="code"><code>python3 examples/agent.py                             # http://127.0.0.1:8090/ shows the box's own page
+python3 examples/agent.py --host 0.0.0.0 --token "$TOKEN"  # from other machines: /status wants the token
+python3 examples/agent.py --cors https://dash.example.org  # for a page served from there</code></pre>
+      <p>It serves <code>examples/linux.html</code> with the kit, which asks every 2 s; opened any other way, that page shows a made-up box and says so. A page of your own reads it as any other API: <code>Dash.poll(() =&gt; Dash.api('/status').then(draw), 5000, { live: 'live' })</code>, and <code>Dash.device(status)</code> takes its answer as it is (<code>lastSeen</code> is in Unix seconds).</p>
     </section>

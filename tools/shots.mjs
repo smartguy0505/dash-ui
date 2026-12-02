@@ -37,6 +37,24 @@ const SHOTS = [
   { name: 'palette', page: 'index.html', async do(tab) { await tab.keyboard.press('Control+k'); } },
   { name: 'devices', page: 'examples/devices.html' },
   { name: 'pins', page: 'index.html', at: '#devices' },
+  // the made-up box (no agent here); the clock stands still in these pictures, so it is moved on by hand between asks
+  { name: 'linux', page: 'examples/linux.html', async do(tab) {
+    for (let i = 1; i <= 40; i++) {
+      await tab.clock.setFixedTime(new Date(Date.parse('2026-11-25T09:41:00Z') + i * 2000));
+      await tab.evaluate(() => poller.now());
+      await tab.waitForTimeout(20);
+    }
+  } },
+  { name: 'serial', page: 'docs/devices.html', in: '.example-view:has(#usb-console)', at: '.example:has(#usb-console)', async do(tab) {
+    await tab.click('#usb-fake');
+    await tab.waitForTimeout(400);
+    for (const line of ['help', 'temp', 'led on']) {
+      await tab.locator('#usb-console .console-send input').fill(line);
+      await tab.keyboard.press('Enter');
+      await tab.waitForTimeout(300);
+    }
+    await tab.mouse.move(1, 790); // (no row lit up by the pointer)
+  } },
   { name: 'overview-phone', page: 'examples/overview.html', phone: true },
   { name: 'portfolio-phone', page: 'examples/portfolio.html', phone: true },
   { name: 'fleet-phone', page: 'examples/fleet.html', phone: true },

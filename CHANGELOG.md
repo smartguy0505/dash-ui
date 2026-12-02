@@ -2,6 +2,17 @@
 
 Dashboards keep a copy of `dash.css` and `dash.js`; the first line of each file says which version it is. Versions only add things: a page that worked with an older copy works the same with a newer one.
 
+## 1.20.0 (2026-12-02)
+
+Talking to devices. **Not tried on a real device or a real broker yet**: `Dash.serial` was tried against a strict stand-in for the browser's serial ports, `Dash.mqtt` against a broker written for the tests, its packets compared byte for byte with the layouts of MQTT 3.1.1.
+
+- `Dash.serial({ baudRate, onData, onLine, onState })`: a board on USB through Web Serial (Chrome, Edge and Opera on a computer). `open()` from a click asks which port; `onData` gets the bytes as they come (for `Dash.console`), `onLine` a line at a time, read as JSON when it is. Sends go one after another; a framing error doesn't close it, a board that is unplugged does, and says so. With no Web Serial, `open()` gives `false` and says why.
+- `Dash.mqtt(url, { username, password, live })`: MQTT 3.1.1 over a WebSocket, QoS 0, written here with no library. `subscribe(filter, fn)` with `+` and `#`, `publish(topic, payload, { retain })`. It connects again after a drop under a new client id and subscribes again, pings a quiet line, leaves out a message over `maxMessage`, and says so when a password is wrong or a subscription refused. `Dash.mqtt.match(filter, topic)`.
+- `examples/agent.py`: a Linux box's `GET /status` (CPU, memory, disk, temperatures, network, uptime) with Python's standard library alone, read-only, on 127.0.0.1 unless told otherwise, with a token and CORS when asked. `examples/linux.html` is its page; opened without the agent, it shows a made-up box and says so.
+- `examples/devices.html`: "Connect a real board" gives the console to a board on USB.
+- The docs' Devices page: a board on USB (live, with a stand-in board), MQTT, and the agent.
+- `Dash.console` cuts lines with the same code as `Dash.serial`; it reads as before.
+
 ## 1.19.0 (2026-12-02)
 
 For devices: boards on a serial line, sensor nodes, gateways and small Linux boxes. None of it talks to a device; the page brings the data. Checked in a browser against made-up devices only: **not tried on a real device yet**.

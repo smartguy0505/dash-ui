@@ -839,6 +839,75 @@ test('1.19: Dash.deviceState and Dash.device: the state from lastSeen, a state o
   assert.deepEqual(Object.keys(Dash.deviceState.text).sort(), ['asleep', 'error', 'late', 'offline', 'online', 'unknown', 'updating']);
 });
 
+test('1.20: Dash.mqtt.match: the examples of MQTT 3.1.1 (4.7), and $ topics', () => {
+  const m = Dash.mqtt.match;
+  for (const [filter, topic, want] of [
+    ['sport/tennis/player1/#', 'sport/tennis/player1', true], ['sport/tennis/player1/#', 'sport/tennis/player1/ranking', true],
+    ['sport/tennis/player1/#', 'sport/tennis/player1/score/wimbledon', true], ['sport/#', 'sport', true], ['#', 'sport/tennis', true],
+    ['sport/tennis/+', 'sport/tennis/player1', true], ['sport/tennis/+', 'sport/tennis/player1/tracking', false], ['sport/+', 'sport', false],
+    ['sport/+', 'sport/', true], ['+/+', '/finance', true], ['/+', '/finance', true], ['+', '/finance', false],
+    ['#', '$SYS/load', false], ['+/monitor/Clients', '$SYS/monitor/Clients', false], ['$SYS/#', '$SYS/monitor/Clients', true],
+    ['$SYS/monitor/+', '$SYS/monitor/Clients', true], ['küche/+', 'küche/licht', true], ['a/b', 'a/b/c', false], ['a/b/c', 'a/b', false],
+  ]) assert.equal(m(filter, topic), want, `${filter} ~ ${topic}`);
+});
+
+test('1.20: Dash.mqtt: a filter or a topic that can’t be one is refused at once; Dash.serial with no page says why and doesn’t throw', async () => {
+  const mq = Dash.mqtt('ws://127.0.0.1:9/mqtt', { onState: () => {} }); // (a port nothing listens on: it only tries)
+  try {
+    for (const f of ['', 'a/#/b', 'a#', 'a/b+', 7]) assert.throws(() => mq.subscribe(f, () => {}), TypeError, String(f));
+    assert.throws(() => mq.subscribe('a/b'), TypeError);
+    for (const t of ['', 'a/+', 'a/#']) assert.throws(() => mq.publish(t, 'x'), TypeError, t);
+    assert.equal(mq.publish('a/b', 'x'), false); // not connected
+    const off = mq.subscribe('a/+', () => {});
+    assert.deepEqual(mq.topics, ['a/+']);
+    off();
+    off();
+    assert.deepEqual(mq.topics, []);
+  } finally {
+    mq.close();
+  }
+  assert.equal(mq.state, 'closed');
+  const said = [];
+  const board = Dash.serial({ onState: (state, why) => said.push(`${state}: ${why}`) });
+  assert.equal(board.supported, false);
+  assert.equal(await board.open(), false);
+  assert.deepEqual(said, ['unavailable: There is no page here']);
+  await assert.rejects(board.send('x'), /Not connected/);
+});
+
+test('1.20: examples/agent.py: /status as JSON, the token asked for, its four files and nothing else (skipped without python3)', async (t) => {
+  if (spawnSync('python3', ['--version']).status !== 0) { t.skip('no python3 here'); return; }
+  const { spawn } = await import('node:child_process');
+  const agent = spawn('python3', [fileURLToPath(new URL('examples/agent.py', root)), '--port', '0', '--token', 'made-up-token'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    const base = await new Promise((ok, no) => {
+      let out = '';
+      agent.stdout.on('data', (d) => { out += d; const m = out.match(/http:\/\/[^\s]+/); if (m) ok(m[0]); });
+      agent.on('exit', (code) => no(new Error('the agent stopped: ' + code)));
+      setTimeout(() => no(new Error('the agent didn’t start')), 5000);
+    });
+    const get = (path, headers = {}) => fetch(base + path, { headers });
+    assert.equal((await get('status')).status, 401);
+    assert.equal((await get('status', { Authorization: 'Bearer wrong' })).status, 401);
+    const res = await get('status', { Authorization: 'Bearer made-up-token' });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /application\/json/);
+    assert.equal(res.headers.get('server'), 'dash-agent');
+    const st = await res.json();
+    for (const k of ['name', 'kind', 'firmware', 'lastSeen', 'cpus']) assert.ok(k in st, k);
+    assert.ok(Math.abs(st.lastSeen - Date.now() / 1000) < 60, 'lastSeen is Unix seconds');
+    assert.equal(Dash.deviceState(st), 'online'); // as a card takes it
+    for (const [path, type] of [['', 'text/html'], ['dash.js', 'text/javascript'], ['dash.css', 'text/css']]) assert.match((await get(path)).headers.get('content-type'), new RegExp(type));
+    // sent as they are (fetch would tidy ../ away first): only its four files, nothing beside or above them
+    const { request } = await import('node:http');
+    const raw = (path) => new Promise((ok, no) => { const u = new URL(base); request({ host: u.hostname, port: u.port, path }, (r) => { r.resume(); ok(r.statusCode); }).on('error', no).end(); });
+    for (const path of ['/examples/agent.py', '/package.json', '/../dash.js', '/..%2Fdash.js', '/examples/../dash.css/', '/./dash.js', '//etc/passwd']) assert.equal(await raw(path), 404, path);
+    assert.equal((await fetch(base + 'status', { method: 'POST' })).status, 501);
+  } finally {
+    agent.kill();
+  }
+});
+
 // ---- the docs site (docs-src/ → docs/ by tools/docs.mjs)
 
 const docsGen = await import(new URL('tools/docs.mjs', root).href);

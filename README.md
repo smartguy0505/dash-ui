@@ -37,6 +37,10 @@ It's plain CSS and one plain script: no build step, no dependencies, no framewor
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/devices-dark.webp"><img src="screenshots/devices-light.webp" alt="Devices: sensor nodes with signal, battery and readings, and how many are online"></picture></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/pins-dark.webp"><img src="screenshots/pins-light.webp" alt="Device cards, a board's pins as a header, and a serial console"></picture></td>
   </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/linux-dark.webp"><img src="screenshots/linux-light.webp" alt="A Linux box's own page: CPU, memory and disk, a temperature, CPU over time and network rates, here with made-up data"></picture><br><sub>A Linux box: <code>examples/agent.py</code></sub></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/serial-dark.webp"><img src="screenshots/serial-light.webp" alt="A console talking to a stand-in board over Web Serial, in the docs"></picture><br><sub>A board on USB: <code>Dash.serial</code></sub></td>
+  </tr>
 </table>
 
 On a phone:
@@ -57,6 +61,7 @@ All data in them is made up. `node tools/shots.mjs` takes them again.
 | `examples/portfolio.html` | balances and payout style: hero number, stats, toolbar, sortable paged table, editor dialog, live updates |
 | `examples/fleet.html` | fleet and leaderboard style: status banner, server cards, timeline lanes, leaderboard with server rows and a drawer |
 | `examples/devices.html` | devices: sensor nodes, a gateway that is a small Linux box, a board's pins and its console, all made up |
+| `examples/linux.html`, `examples/agent.py` | a Linux box's own page, and the agent that serves it: `python3 examples/agent.py` (standard library only, read-only) |
 | `examples/login.html` | the sign-in page |
 | `examples/starter.html` | the smallest useful page; copy it to start a new dashboard |
 | `examples/utilities.html` | a page laid out with `dash-utils.css` and no CSS of its own |
@@ -454,6 +459,9 @@ Builders return HTML strings, with every value escaped. Put them in with `innerH
 | `Dash.reading(v, { label, unit, digits, warn, bad, tone, min, max, at, staleAfter, note, size })` | a sensor's value. `warn` and `bad` are `[low, high]` (`null`: no limit), `min`/`max` draw a scale, `at` (when it was read) shows its age and makes it old after `staleAfter` (2 min) |
 | `Dash.pins(el, { pins, columns, numbers, onSet, timeout, label })` | a board's pins `{ name, label, mode, value, unit, digits }`; outputs are buttons when there is `onSet(pin, value)`. Returns `{ update(pins), pins, waiting, destroy() }` |
 | `Dash.console(el, { onSend, lines, eol, echo, history, idle, maxLine, max, height, tools, time, ready, note, label, placeholder })` | a serial-style console. Returns `{ write(text or bytes), add(lines), clear(), ready(on, note), isReady, sent, log, focus(), destroy() }` |
+| `Dash.serial({ baudRate, filters, signals, port, maxLine, onData, onLine, onState })` | a board on USB through Web Serial. Returns `{ open({ ask }), close(), send(text or bytes), state, port, supported }`; `open()` from a click |
+| `Dash.mqtt(url, { clientId, username, password, keepAlive, clean, maxMessage, live, onState, onError })` | MQTT 3.1.1 over a WebSocket, QoS 0. Returns `{ subscribe(filter, fn) → off, publish(topic, payload, { retain }), close(), state, clientId, topics }` |
+| `Dash.mqtt.match(filter, topic)` | whether an MQTT filter (`+`, `#`) takes a topic |
 | `Dash.json(el, value, { open, copy, label })`, `Dash.json.html(value, { open, max })` | what a value is made of. Returns `{ set(value), open(levels), value, destroy() }` |
 | `Dash.panes(el, { sizes, min, vertical, height, store, label, onChange })` | parts with a bar between them that can be moved (or `data-panes`, `data-sizes`, `data-min`, `data-vertical`). Returns `{ sizes, set(list), reset(), destroy() }` |
 | `Dash.key(combo, fn, { inInputs })` | a shortcut (`'/'`, `'g'`, `'mod+k'`, `'shift+?'`) that stays quiet while the reader types; returns a remover |
@@ -570,6 +578,27 @@ port.onData = (bytes) => term.write(bytes);                                     
 - `Dash.pins`: a press calls `onSet` with the other value and waits; what it gives back is the value (nothing, or an object such as the server's whole answer: as asked), and so is new data through `.update(pins)`. A refusal, or no answer within `timeout` (10 s), marks the pin Failed and keeps its value; a second press meanwhile does nothing.
 - `Dash.console`: `.write` takes text or bytes (UTF-8, cut anywhere). A line shows when it ends (`\n`, `\r\n`, `\r`), a prompt after `idle` ms (300) of quiet; control characters, a window's title and lines that only move the cursor are left out, colours show; `maxLine` (4096) cuts a long one. ↑ and ↓ bring back what was sent; `.ready(false, 'Not connected')` holds sending.
 - Not tried on a real device yet: all of it is checked against made-up data in a browser.
+
+**Talking to devices.** A board on USB, MQTT, and a Linux box (1.20). None has met a real device or a real broker yet: `Dash.serial` was tried against a strict stand-in for the browser's serial ports, `Dash.mqtt` against a broker written for the tests (`test/mqtt-broker.mjs`), its packets compared byte for byte with the MQTT 3.1.1 layouts.
+
+```js
+const term = Dash.console('term', { onSend: (line) => board.send(line), ready: false });
+const board = Dash.serial({
+  baudRate: 115200,
+  onData: (bytes) => term.write(bytes),                            // as it comes
+  onLine: (text, value) => value && draw(value),                   // a line at a time; value: it read as JSON
+  onState: (state, why) => term.ready(state === 'open', why),      // 'closed', 'opening', 'open', 'unavailable'
+});
+connect.onclick = () => board.open();                              // the browser asks which port, only in a click
+
+const mq = Dash.mqtt('wss://broker.example.org:8884/mqtt', { username: 'dash', password, live: 'live' });
+const off = mq.subscribe('greenhouse/+/air', (text, topic, msg) => show(topic, msg.value));
+mq.publish('greenhouse/fan/set', 'on');                            // false when not connected: QoS 0 keeps nothing
+```
+
+- `Dash.serial`: Web Serial is in Chrome, Edge and Opera on a computer, on https or localhost; elsewhere `open()` gives `false` and says why (`onState('unavailable', why)`). Once chosen, a port opens again with no question; `open({ ask: false })` takes one allowed before. A board that is unplugged closes it ("The device went away"). Many boards reset when a port opens: `signals: { dataTerminalReady: false }` sets them right after.
+- `Dash.mqtt`: `+` is one level, `#` the rest and the level above; neither takes `$` topics. After a drop it connects again (1 s, then up to 30 s) under a new client id, and subscribes again; not after a wrong password. A quiet line is pinged (`keepAlive`, 60 s). A message over `maxMessage` (1 MiB) is left out. Mosquitto takes WebSockets with `listener 9001` and `protocol websockets`.
+- A Linux box: `python3 examples/agent.py` answers `GET /status` (name, model, system, uptime, CPU, load, memory, disk, temperatures, network) and serves `examples/linux.html`. It binds to 127.0.0.1; `--host 0.0.0.0 --token …` for other machines, `--cors <origin>` for a page served elsewhere. It reads `/proc` and `/sys` and changes nothing.
 
 **`Dash.form`.** What is wrong with a form shows under its fields, instead of in the browser's bubbles.
 

@@ -1,4 +1,4 @@
-/* dash-ui 1.19.0 helpers: formatting, small HTML builders, charts, toasts, fetch and polling for the dashboards.
+/* dash-ui 1.20.0 helpers: formatting, small HTML builders, charts, toasts, fetch and polling for the dashboards.
    A plain script with no dependencies: a script tag for dash.js in <head> gives window.Dash, and puts the
    saved light/dark choice on the page before it paints. In Node, require('./dash.js') returns the same object
    (the parts that need a page are skipped). MIT licence, (c) 2026 Smart Guy, https://github.com/smartguy0505/dash-ui
@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
   const hasDom = typeof document !== 'undefined';
-  const Dash = { version: '1.19.0', config: { loginUrl: null, themeKey: 'dash.theme', sideKey: 'dash.side', privacyKey: 'dash.private', csp: false } };
+  const Dash = { version: '1.20.0', config: { loginUrl: null, themeKey: 'dash.theme', sideKey: 'dash.side', privacyKey: 'dash.private', csp: false } };
 
   // ---- basics
 
@@ -5708,6 +5708,46 @@
   const OSC = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g; // a window's title and the like, which ends with BEL: out before BEL is
   // a line that held only escape codes (a shell's "\x1b[2K\r" before it draws its prompt again) is no line; an empty one is
   const visibleLine = (text) => text === '' || plainText(text) !== '';
+  // what comes from a device, cut into lines where they end (\n, \r\n or \r, also when the end is cut across two pieces).
+  // Bytes are UTF-8 and may be cut anywhere, even inside a character (one that can't be read becomes �). push(chunk) gives
+  // the lines that ended; part is the one that hasn't; take() gives it and starts again. One longer than maxLine goes on
+  // in the next. (Dash.console and Dash.serial)
+  const lineCutter = (maxLine = 4096) => {
+    let decoder = null, part = '', lf = false;
+    return {
+      push(chunk) {
+        let s;
+        if (typeof chunk === 'string') s = chunk;
+        else {
+          decoder ||= new TextDecoder('utf-8'); // (not fatal: a broken byte becomes �; stream: a character cut in two waits for its end)
+          s = decoder.decode(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk, { stream: true });
+        }
+        if (!s) return [];
+        if (lf && s[0] === '\n') s = s.slice(1); // the \n of a \r\n cut in two
+        lf = false;
+        s = (part + s).replace(OSC, '').replace(CONTROL, '');
+        const out = [];
+        let from = 0;
+        for (let i = 0; i < s.length; i++) {
+          const c = s[i];
+          if (c === '\n' || c === '\r') {
+            out.push(s.slice(from, i));
+            if (c === '\r' && s[i + 1] === '\n') i++;
+            else if (c === '\r' && i === s.length - 1) lf = true;
+            from = i + 1;
+          } else if (i - from >= maxLine) {
+            out.push(s.slice(from, i));
+            from = i;
+          }
+        }
+        part = s.slice(from);
+        return out.filter(visibleLine);
+      },
+      get part() { return part; },
+      take() { const text = part; part = ''; return visibleLine(text) ? text : ''; },
+      reset() { part = ''; lf = false; },
+    };
+  };
   Dash.console = (target, { onSend, lines = [], max = 2000, eol = '\n', echo = true, history = 50, idle = 300, maxLine = 4096, height = 320, label = 'Console', placeholder = 'Send a line', tools = true, time = true, ready = true, note = '' } = {}) => {
     const node = el(target);
     if (!node || !hasDom) return null;
@@ -5718,40 +5758,16 @@
       + `<button type="submit" class="btn">Send</button><span class="console-note muted" role="status"></span></form>`;
     const log = Dash.log(node.querySelector('.console-log'), { lines, max, height, label, tools, live: true, time, noun: 'line' });
     const form = node.querySelector('.console-send'), input = form.querySelector('input'), button = form.querySelector('button'), noteEl = form.querySelector('.console-note');
-    let decoder = null, part = '', lf = false, quiet = 0, sent = [], back = -1, draft = '', open = true;
+    const cut = lineCutter(maxLine);
+    let quiet = 0, sent = [], back = -1, draft = '', open = true;
     const stamp = (text) => (time ? { text, time: Date.now() } : { text });
-    const flush = () => { clearTimeout(quiet); quiet = 0; if (part) { const text = part; part = ''; if (visibleLine(text)) log.add(stamp(text)); } };
+    const flush = () => { clearTimeout(quiet); quiet = 0; const text = cut.take(); if (text) log.add(stamp(text)); };
     const write = (chunk) => {
       if (signal.aborted || chunk == null) return;
-      let s;
-      if (typeof chunk === 'string') s = chunk;
-      else {
-        decoder ||= new TextDecoder('utf-8'); // (not fatal: a broken byte becomes �; stream: a character cut in two waits for its end)
-        s = decoder.decode(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk, { stream: true });
-      }
-      if (lf && s[0] === '\n') s = s.slice(1); // the \n of a \r\n cut in two
-      lf = false;
-      s = (part + s).replace(OSC, '').replace(CONTROL, '');
-      part = '';
-      const out = [];
-      let from = 0;
-      for (let i = 0; i < s.length; i++) {
-        const c = s[i];
-        if (c === '\n' || c === '\r') {
-          out.push(s.slice(from, i));
-          if (c === '\r' && s[i + 1] === '\n') i++;
-          else if (c === '\r' && i === s.length - 1) lf = true;
-          from = i + 1;
-        } else if (i - from >= maxLine) {
-          out.push(s.slice(from, i));
-          from = i;
-        }
-      }
-      part = s.slice(from);
-      const lines = out.filter(visibleLine);
+      const lines = cut.push(chunk);
       if (lines.length) log.add(lines.map(stamp));
       clearTimeout(quiet);
-      quiet = part ? setTimeout(flush, idle) : 0;
+      quiet = cut.part ? setTimeout(flush, idle) : 0;
     };
     const hold = (on, why) => {
       open = Boolean(on);
@@ -5786,7 +5802,7 @@
     const handle = {
       el: node, log, write,
       add: (x) => log.add(x),
-      clear() { part = ''; lf = false; clearTimeout(quiet); log.clear(); },
+      clear() { cut.reset(); clearTimeout(quiet); log.clear(); },
       ready(on = true, why = '') { hold(on, why); },
       get isReady() { return open; },
       get sent() { return [...sent]; },
@@ -5797,6 +5813,305 @@
     node.__dashConsole = handle;
     return handle;
   };
+
+  // ---- device connections (1.20): a board on USB (Web Serial), and MQTT over a WebSocket
+  //
+  // Neither has met a real device yet: Dash.serial was tried against a stand-in for navigator.serial, Dash.mqtt against
+  // brokers on the same machine.
+
+  const messageOf = (err) => String((err && err.message) || err || 'Failed');
+  // a slip in the page's own code (an onLine that throws) shows in the console, and doesn't stop what is reading
+  const callSafe = (fn, ...args) => {
+    if (typeof fn !== 'function') return;
+    try { fn(...args); } catch (err) { setTimeout(() => { throw err; }); }
+  };
+
+  // A board on USB, through Web Serial (Chrome, Edge and Opera on a computer; on https or localhost):
+  //   const board = Dash.serial({ baudRate: 115200, onData: (bytes) => term.write(bytes), onState: (state, why) => … });
+  //   button.onclick = () => board.open();    // the browser asks which port, and only during a click
+  //   board.send('led on\n'); board.close();
+  // onData(bytes) gets what comes as it comes (for Dash.console's write); onLine(text, value) a line at a time, cut where it
+  // ends, with value the line read as JSON when it is JSON. state is 'closed', 'opening', 'open', or 'unavailable': with no
+  // Web Serial here, open() gives false and says why through onState, without throwing. A device that goes away closes it;
+  // open() again asks no question for the same port. port: one there already is (navigator.serial.getPorts()), or a
+  // stand-in with the same shape. Opening a port can reset a board (many reset when DTR goes on): signals
+  // ({ dataTerminalReady, requestToSend }) are set at once after it opens.
+  Dash.serial = ({ baudRate = 115200, dataBits, stopBits, parity, flowControl, bufferSize, filters, port: given = null, signals, maxLine = 4096, onData, onLine, onState } = {}) => {
+    let port = given, state = 'closed', reader = null, reading = null, want = false, writes = Promise.resolve(), round = 0, cut = lineCutter(maxLine);
+    const api = () => (typeof navigator !== 'undefined' ? navigator.serial : undefined);
+    const set = (next, why = '') => { state = next; callSafe(onState, next, why); };
+    const whyNot = () => (!hasDom ? 'There is no page here'
+      : !window.isSecureContext ? 'Web Serial needs a page on https or localhost'
+        : 'This browser has no Web Serial (Chrome, Edge and Opera on a computer have it)');
+    const asJson = (text) => { const t = text.trim(); if (!t) return undefined; try { return JSON.parse(t); } catch { return undefined; } };
+    const options = () => Object.fromEntries(Object.entries({ baudRate, dataBits, stopBits, parity, flowControl, bufferSize }).filter(([, v]) => v !== undefined));
+    const read = async () => {
+      // a read error the port gets over (a framing or parity error, a break) ends that reader and gives the port a new
+      // readable; one it doesn't (the device went away) leaves it with none
+      let lastError = null, errors = 0;
+      while (want && port.readable && errors < 10) {
+        reader = port.readable.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (!value || !value.length) continue;
+            errors = 0;
+            callSafe(onData, value);
+            if (typeof onLine === 'function') for (const line of cut.push(value)) callSafe(onLine, line, asJson(line));
+          }
+        } catch (err) {
+          lastError = err;
+          errors++;
+        } finally {
+          try { reader.releaseLock(); } catch { /* let go already */ }
+          reader = null;
+        }
+      }
+      if (!want) return;
+      want = false; // it ended by itself
+      await writes;
+      try { await port.close(); } catch { /* gone already */ }
+      set('closed', `The device went away${lastError ? ` (${messageOf(lastError)})` : ''}`);
+    };
+    const open = async ({ ask = true } = {}) => {
+      if (state === 'open' || state === 'opening') return state === 'open';
+      const serial = api();
+      if (!port && !serial) { set('unavailable', whyNot()); return false; }
+      const mine = ++round;
+      set('opening');
+      try {
+        // nothing is awaited before this: the browser shows its chooser only while the click is going on
+        if (!port) port = ask ? await serial.requestPort(filters ? { filters } : {}) : (await serial.getPorts())[0] || null;
+      } catch (err) {
+        if (mine === round) set('closed', err && err.name === 'NotFoundError' ? 'No port was chosen' : messageOf(err));
+        return false;
+      }
+      if (mine !== round) return false; // closed meanwhile
+      if (!port) { set('closed', 'No port was allowed before: choose one'); return false; }
+      try {
+        await port.open(options());
+        if (signals) await port.setSignals(signals);
+      } catch (err) {
+        if (port.readable || port.writable) try { await port.close(); } catch { /* not open */ }
+        if (mine === round) set('closed', messageOf(err));
+        return false;
+      }
+      if (mine !== round) { try { await port.close(); } catch { /* not open */ } return false; }
+      cut = lineCutter(maxLine);
+      want = true;
+      set('open');
+      reading = read();
+      return true;
+    };
+    const close = async () => {
+      round++;
+      if (state === 'opening') { set('closed'); return; }
+      if (state !== 'open') return;
+      if (!want) { await reading; return; } // it is going away by itself, and says why: done when the port is closed
+      want = false;
+      try { await reader?.cancel(); } catch { /* done already */ }
+      await reading; // (it has let go of the port by now)
+      await writes;
+      try { await port.close(); } catch { /* closed already */ }
+      set('closed');
+    };
+    const encoder = new TextEncoder();
+    // one write after another, as they were asked for; it fails when the port isn't open
+    const send = (data) => {
+      const go = writes.then(async () => {
+        if (!want || !port || !port.writable) throw new Error('Not connected'); // (also once close() has begun)
+        const writer = port.writable.getWriter();
+        try { await writer.write(typeof data === 'string' ? encoder.encode(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data); } finally { writer.releaseLock(); }
+      });
+      writes = go.catch(() => {});
+      return go;
+    };
+    return {
+      open, close, send,
+      get state() { return state; },
+      get port() { return port; },
+      get supported() { return Boolean(given || api()); },
+    };
+  };
+
+  // MQTT over a WebSocket (3.1.1, QoS 0), as Mosquitto, EMQX, HiveMQ and others offer it on a ws:// or wss:// port:
+  //   const mq = Dash.mqtt('wss://broker.example:8884/mqtt', { username, password, live: 'live', onState: (state, why) => … });
+  //   const off = mq.subscribe('greenhouse/+/air', (text, topic, msg) => …);  // msg: { topic, text, bytes, value, retained }
+  //   mq.publish('greenhouse/fan/set', 'on'); off(); mq.close();
+  // Wildcards: + is one level, # all that is left (and the level above it); neither takes a topic that begins with $.
+  // msg.value is the message read as JSON (undefined when it isn't). QoS 0: a message comes at most once, and one published
+  // while it isn't connected is not kept (publish gives false). After a drop it connects again (1 s, then longer, up to
+  // 30 s) and subscribes again; not after a wrong password or a broker that says no. A message longer than maxMessage
+  // (1 MiB, with its topic) is left out. onError(text) hears what went wrong on the way (a subscription refused, a message left out).
+  const MQTT_REFUSED = { 1: 'The broker doesn’t speak MQTT 3.1.1', 2: 'The broker refused the client id', 3: 'The broker can’t take clients now', 4: 'Wrong user name or password', 5: 'Not allowed on this broker' };
+  const topicMatch = (filter, topic) => {
+    const f = String(filter).split('/'), t = String(topic).split('/');
+    if (/^[+#]/.test(String(filter)) && String(topic).startsWith('$')) return false;
+    for (let i = 0; i < f.length; i++) {
+      if (f[i] === '#') return true;
+      if (i >= t.length || (f[i] !== '+' && f[i] !== t[i])) return false;
+    }
+    return f.length === t.length;
+  };
+  Dash.mqtt = (url, { clientId, username, password, keepAlive = 60, clean = true, maxMessage = 1 << 20, live, onState, onError } = {}) => {
+    const encoder = new TextEncoder(), decoder = new TextDecoder();
+    const where = new URL(url, typeof location !== 'undefined' ? location.href : undefined);
+    if (/^https?:$/.test(where.protocol)) where.protocol = where.protocol === 'https:' ? 'wss:' : 'ws:';
+    // packets: bytes as the protocol has them (a string is its length in bytes, then its UTF-8)
+    const join = (parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0; for (const p of parts) { out.set(p, at); at += p.length; } return out; };
+    const u16 = (n) => Uint8Array.of((n >> 8) & 255, n & 255);
+    const str = (text) => { const b = encoder.encode(String(text)); if (b.length > 65535) throw new RangeError('Too long for MQTT: ' + String(text).slice(0, 40)); return join([u16(b.length), b]); };
+    const size = (n) => { const out = []; do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; out.push(d); } while (n); return Uint8Array.from(out); };
+    const packet = (first, ...parts) => { const body = join(parts); return join([Uint8Array.of(first), size(body.length), body]); };
+    const levelOk = (f) => typeof f === 'string' && f !== '' && f.split('/').every((l, i, all) => (l === '#' ? i === all.length - 1 : l === '+' || !/[+#]/.test(l)));
+    let ws = null, state = 'closed', stopped = false, retry = 1000, retryTimer = 0, ticker = 0, waitTimer = 0, id = 0, buf = new Uint8Array(0), skip = 0;
+    let lastSent = 0, pingAt = 0, name = '';
+    const subs = new Map(), asked = new Map(); // filter → its listeners; packet id → the filters it asked for
+    const set = (next, why = '') => {
+      state = next;
+      if (live) Dash.live(live, next === 'open' ? 'on' : next === 'connecting' ? 'connecting' : 'off', next === 'open' ? 'Live' : next === 'connecting' ? 'Connecting…' : why ? `${why}${stopped ? '' : ', retrying…'}` : 'Closed');
+      callSafe(onState, next, why);
+    };
+    const warn = (text) => { if (typeof onError === 'function') callSafe(onError, text); else console.warn('Dash.mqtt:', text); };
+    const nextId = () => (id = (id % 65535) + 1);
+    const send = (bytes) => { if (!ws || ws.readyState !== 1) return false; ws.send(bytes); lastSent = Date.now(); return true; };
+    const subscribeAll = (filters) => { if (!filters.length) return; const pid = nextId(); asked.set(pid, filters); send(packet(0x82, u16(pid), ...filters.flatMap((f) => [str(f), Uint8Array.of(0)]))); };
+    const tick = () => {
+      if (state !== 'open' || !keepAlive) return;
+      const now = Date.now();
+      if (pingAt && now - pingAt > keepAlive * 1000) { ws.close(); return; } // no answer to a ping: the line is dead
+      if (!pingAt && now - lastSent >= keepAlive * 500) { pingAt = now; send(Uint8Array.of(0xc0, 0)); }
+    };
+    const onShow = () => { if (!document.hidden) tick(); }; // timers of a hidden tab run late
+    const deliver = (topic, bytes, retained) => {
+      const text = decoder.decode(bytes);
+      let parsed = false, value;
+      const msg = { topic, text, bytes, retained, get value() { if (!parsed) { parsed = true; try { value = JSON.parse(text); } catch { value = undefined; } } return value; } };
+      for (const [filter, fns] of subs) if (topicMatch(filter, topic)) for (const fn of [...fns]) callSafe(fn, text, topic, msg);
+    };
+    const take = (head, body) => {
+      const type = head >> 4;
+      if (type === 2) { // CONNACK
+        const code = body[1];
+        clearTimeout(waitTimer);
+        if (code) { if (code !== 3) stopped = true; set('closed', MQTT_REFUSED[code] || `The broker said no (${code})`); ws.close(); return; }
+        retry = 1000;
+        set('open');
+        subscribeAll([...subs.keys()]);
+      } else if (type === 3) { // PUBLISH
+        const qos = (head >> 1) & 3, n = (body[0] << 8) | body[1];
+        const topic = decoder.decode(body.subarray(2, 2 + n));
+        const at = 2 + n + (qos ? 2 : 0), pid = qos ? (body[2 + n] << 8) | body[3 + n] : 0;
+        if (qos === 1) send(packet(0x40, u16(pid)));
+        if (qos === 2) send(packet(0x50, u16(pid)));
+        deliver(topic, body.slice(at), Boolean(head & 1));
+      } else if (type === 6) send(packet(0x70, body.subarray(0, 2))); // PUBREL → PUBCOMP
+      else if (type === 9) { // SUBACK
+        const filters = asked.get((body[0] << 8) | body[1]) || [];
+        asked.delete((body[0] << 8) | body[1]);
+        body.subarray(2).forEach((code, i) => { if (code & 0x80) warn(`The broker refused the subscription to ${filters[i] ?? '?'}`); });
+      } else if (type === 13) pingAt = 0; // PINGRESP
+    };
+    const received = (data) => {
+      let chunk = new Uint8Array(data);
+      if (skip) { const n = Math.min(skip, chunk.length); skip -= n; chunk = chunk.subarray(n); }
+      buf = buf.length ? join([buf, chunk]) : chunk;
+      while (buf.length >= 2) {
+        let n = 0, mult = 1, i = 1;
+        for (;; i++) {
+          if (i > 4) { warn('The broker sent something that isn’t MQTT'); ws.close(); buf = new Uint8Array(0); return; }
+          if (i >= buf.length) return; // the rest of its length is still to come
+          n += (buf[i] & 127) * mult;
+          mult *= 128;
+          if (!(buf[i] & 128)) break;
+        }
+        const whole = i + 1 + n;
+        if (n > maxMessage) { // too long: left out as it comes, without being kept
+          warn(`A message of ${fmt.int(n)} bytes was left out: more than maxMessage`);
+          skip = Math.max(0, whole - buf.length);
+          buf = buf.subarray(Math.min(whole, buf.length));
+          continue;
+        }
+        if (buf.length < whole) return;
+        const head = buf[0], body = buf.slice(i + 1, whole);
+        buf = buf.subarray(whole);
+        take(head, body);
+      }
+    };
+    const connect = () => {
+      clearTimeout(retryTimer);
+      if (stopped) return;
+      set('connecting');
+      buf = new Uint8Array(0);
+      skip = 0;
+      pingAt = 0;
+      asked.clear();
+      // a new name each time unless one is given: two tabs with the same one would throw each other out, again and again
+      name = clientId || 'dash' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+      try { ws = new WebSocket(where.href, 'mqtt'); } catch (err) { stopped = true; set('closed', messageOf(err)); return; }
+      ws.binaryType = 'arraybuffer';
+      const socket = ws;
+      socket.onopen = () => {
+        const user = username ?? (password != null ? '' : null); // a password needs a user name, even an empty one
+        const flags = (clean ? 2 : 0) | (user != null ? 128 : 0) | (password != null ? 64 : 0);
+        send(packet(0x10, str('MQTT'), Uint8Array.of(4, flags), u16(keepAlive), str(name), ...(user != null ? [str(user)] : []), ...(password != null ? [str(password)] : [])));
+        waitTimer = setTimeout(() => { if (state === 'connecting' && socket === ws) { warn('The broker didn’t answer'); socket.close(); } }, 10e3);
+      };
+      socket.onmessage = (e) => { if (socket === ws) received(e.data); };
+      socket.onerror = () => socket.close();
+      socket.onclose = (e) => {
+        if (socket !== ws) return;
+        clearTimeout(waitTimer);
+        const was = state;
+        if (stopped) { if (was !== 'closed') set('closed'); return; }
+        set('closed', was === 'open' ? 'The connection was lost' : `Can’t reach the broker${e.code === 1006 ? '' : ` (${e.code})`}`);
+        retryTimer = setTimeout(connect, retry);
+        retry = Math.min(retry * 2, 30e3);
+      };
+    };
+    const handle = {
+      subscribe(filter, fn) {
+        if (!levelOk(filter)) throw new TypeError(`Not a topic filter: ${filter}`);
+        if (typeof fn !== 'function') throw new TypeError('subscribe needs a function');
+        const known = subs.has(filter);
+        if (!known) subs.set(filter, new Set());
+        subs.get(filter).add(fn);
+        if (!known && state === 'open') subscribeAll([filter]);
+        return () => {
+          const fns = subs.get(filter);
+          if (!fns || !fns.delete(fn) || fns.size) return;
+          subs.delete(filter);
+          if (state === 'open') send(packet(0xa2, u16(nextId()), str(filter)));
+        };
+      },
+      publish(topic, payload = '', { retain = false } = {}) {
+        if (typeof topic !== 'string' || !topic || /[+#]/.test(topic)) throw new TypeError(`Not a topic: ${topic}`);
+        if (state !== 'open') return false;
+        const bytes = typeof payload === 'string' ? encoder.encode(payload) : payload instanceof Uint8Array ? payload : payload instanceof ArrayBuffer ? new Uint8Array(payload) : encoder.encode(JSON.stringify(payload));
+        return send(packet(0x30 | (retain ? 1 : 0), str(topic), bytes));
+      },
+      close() {
+        if (stopped && state === 'closed') return;
+        stopped = true;
+        clearTimeout(retryTimer);
+        clearTimeout(waitTimer);
+        clearInterval(ticker);
+        if (hasDom) document.removeEventListener('visibilitychange', onShow);
+        if (state === 'open') send(Uint8Array.of(0xe0, 0)); // DISCONNECT
+        if (ws) ws.close(1000);
+        set('closed');
+      },
+      get state() { return state; },
+      get clientId() { return name; },
+      get topics() { return [...subs.keys()]; },
+    };
+    if (keepAlive) ticker = setInterval(tick, Math.max(1, keepAlive / 4) * 1000);
+    if (hasDom) document.addEventListener('visibilitychange', onShow);
+    connect();
+    return handle;
+  };
+  Dash.mqtt.match = topicMatch;
 
   // ---- menus and tooltips (wired below; no code needed)
   //

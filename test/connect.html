@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connections</title>
+<link rel="stylesheet" href="../dash.css">
+<script src="../dash.js"></script>
+</head>
+<body>
+<header class="topbar"><div class="brand"><span class="mark">C</span><h1>Connections</h1></div><div class="top-right"><span id="live"></span></div></header>
+<main class="page">
+  <section class="panel"><div class="panel-head"><h2>Board</h2><button type="button" class="btn" id="connect">Connect</button><button type="button" class="btn" id="other">Connect another</button></div><div id="term"></div></section>
+</main>
+<script>
+  // A stand-in for navigator.serial, as strict as the real one where a page can go wrong:
+  // the chooser only while a click is going on; a port that is open can't be opened again, and one with a locked stream
+  // can't be closed (cancel the reader and let go first); a framing error gives the port a new readable, a device that
+  // goes away leaves it none; writes are bytes.
+  window.log = [];
+  const enc = new TextEncoder();
+  let inClick = false;
+  addEventListener('click', () => { inClick = true; setTimeout(() => { inClick = false; }); }, true);
+  class FakePort {
+    constructor(name) { this.name = name; this.isOpen = false; this.readable = null; this.writable = null; this.written = []; this.signals = []; }
+    async open(o) {
+      if (this.isOpen) throw new DOMException('The port is already open.', 'InvalidStateError');
+      if (!o || !(o.baudRate > 0)) throw new TypeError('baudRate is required');
+      this.isOpen = true;
+      this.options = o;
+      this.fresh();
+      this.writable = new WritableStream({ write: (c) => { if (!(c instanceof Uint8Array)) throw new TypeError('Not bytes'); this.written.push(new TextDecoder().decode(c)); } });
+      log.push(`${this.name} open ${o.baudRate}`);
+    }
+    fresh() { this.readable = new ReadableStream({ start: (c) => { this.ctrl = c; }, cancel: () => { this.readable = null; log.push(`${this.name} cancel`); } }); }
+    say(x) { this.ctrl.enqueue(typeof x === 'string' ? enc.encode(x) : x); }
+    glitch() { const c = this.ctrl; this.fresh(); c.error(new DOMException('A framing error.', 'FramingError')); }
+    unplug() { const c = this.ctrl; this.readable = null; this.writable = null; c.error(new DOMException('The device has been lost.', 'NetworkError')); }
+    async close() {
+      if (!this.isOpen || this.closing) throw new DOMException('The port is already closed.', 'InvalidStateError');
+      if (this.readable?.locked || this.writable?.locked) throw new TypeError('A stream of the port is locked');
+      this.closing = true;
+      if (this.slow) await new Promise((ok) => setTimeout(ok, this.slow)); // a port that takes its time to close
+      this.closing = false;
+      this.isOpen = false;
+      this.readable = null;
+      this.writable = null;
+      log.push(`${this.name} close`);
+    }
+    async setSignals(s) { if (!this.isOpen) throw new DOMException('The port is not open.', 'InvalidStateError'); this.signals.push(JSON.stringify(s)); }
+    getInfo() { return {}; }
+  }
+  window.ports = [new FakePort('A'), new FakePort('B')];
+  window.choose = 0; // the port the reader picks in the chooser; null closes it
+  Object.defineProperty(navigator, 'serial', { configurable: true, value: {
+    async requestPort(o) {
+      if (!inClick) throw new DOMException('Must be handling a user gesture to show a permission request.', 'SecurityError');
+      log.push('asked' + (o && o.filters ? ' ' + JSON.stringify(o.filters) : ''));
+      if (choose == null) throw new DOMException('No port selected by the user.', 'NotFoundError');
+      ports[choose].allowed = true;
+      return ports[choose];
+    },
+    async getPorts() { return ports.filter((p) => p.allowed); },
+  } });
+
+  window.lines = [];
+  window.term = Dash.console('term', { height: 160, onSend: (text) => board.send(text), ready: false, note: 'Not connected' });
+  window.board = Dash.serial({
+    baudRate: 9600, signals: { dataTerminalReady: false },
+    onData: (bytes) => term.write(bytes),
+    onLine: (text, value) => { lines.push(value === undefined ? text : '=' + JSON.stringify(value)); if (text === 'throw') throw new Error('on purpose'); },
+    onState: (state, why) => { log.push(`state ${state}${why ? ': ' + why : ''}`); term.ready(state === 'open', why || 'Not connected'); },
+  });
+  document.getElementById('connect').addEventListener('click', () => board.open());
+  // a second one that chooses with filters, for the chooser's own checks
+  window.other = Dash.serial({ filters: [{ usbVendorId: 0x0483 }], onState: (state, why) => log.push(`other ${state}${why ? ': ' + why : ''}`) });
+  document.getElementById('other').addEventListener('click', () => other.open());
+</script>
+</body>
+</html>

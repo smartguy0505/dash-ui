@@ -39,7 +39,7 @@
     <div class="section-head"><h2 class="section-title">Bench</h2><span class="sub">bench-5, a board on USB: its pins, and its console</span></div>
     <div class="grid">
       <div class="panel"><div class="panel-head"><h3>Port A</h3><span class="read">press an output; it waits for the board</span></div><div id="pins"></div></div>
-      <div class="panel"><div class="panel-head"><h3>Console</h3><span class="read">help, led on, led off, temp</span></div><div id="term"></div></div>
+      <div class="panel"><div class="panel-head"><h3>Console</h3><span class="read" id="usb-note">made up: help, led on, led off, temp</span><button type="button" class="btn sm" id="usb">Connect a real board</button></div><div id="term"></div></div>
     </div>
   </section>
 
@@ -136,10 +136,17 @@
     'led on': () => { board.PA5 = 1; pins.update(pins.pins.map((p) => (p.name === 'PA5' ? { ...p, value: 1 } : p))); return 'LED is \u001b[32mon\u001b[0m'; },
     'led off': () => { board.PA5 = 0; pins.update(pins.pins.map((p) => (p.name === 'PA5' ? { ...p, value: 0 } : p))); return 'LED is off'; },
   };
-  const term = Dash.console('term', { height: 240, onSend: (text) => fake(null, 60).then(() => {
+  // a real board on USB (Web Serial, in Chrome and Edge): while it is connected, the console is its; the pins stay made up
+  const usb = Dash.serial({ baudRate: 115200, onData: (bytes) => term.write(bytes), onState: (state, why) => {
+    document.getElementById('usb').textContent = state === 'open' ? 'Disconnect' : 'Connect a real board';
+    Dash.render('usb-note', Dash.esc(state === 'open' ? 'a real board, at 115200 baud' : state === 'opening' ? 'choosing a port…' : `${why ? why + '; ' : ''}made up: help, led on, led off, temp`));
+    if (state === 'open') term.add({ text: 'connected to a real board', level: 'info' });
+  } });
+  document.getElementById('usb').addEventListener('click', () => (usb.state === 'open' ? usb.close() : usb.open()));
+  const term = Dash.console('term', { height: 240, onSend: (text) => (usb.state === 'open' ? usb.send(text) : fake(null, 60).then(() => {
     const ask = text.trim(), a = answers[ask];
     setTimeout(() => term.write(`${a === undefined ? '\u001b[31munknown command:\u001b[0m ' + ask : typeof a === 'function' ? a() : a}\r\n> `), 120);
-  }) });
+  })) });
   term.write('\u001b[1mbench-5\u001b[0m boot ok (firmware 3.0.1)\r\nsensors: light, button\r\n> ');
 </script>
 </body>

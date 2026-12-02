@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linux box · dash-ui example</title>
+<link rel="stylesheet" href="../dash.css">
+<script src="../dash.js"></script>
+</head>
+<body>
+<!-- a small Linux box's own page: what examples/agent.py says at GET /status, every 2 s. python3 examples/agent.py serves
+     this page and the kit, so open http://127.0.0.1:8090/. Opened any other way (no agent answers), it shows made-up data
+     and says so. -->
+<header class="topbar">
+  <div class="brand"><span class="mark">box</span><h1>Linux box</h1></div>
+  <div class="top-right"><span id="live"></span></div>
+</header>
+
+<main class="page wide">
+<div class="vstack">
+  <div class="callout warn" id="made-up" hidden>
+    <div class="callout-title">Made-up data</div>
+    No agent answered at <code>status</code>, so this is a box that doesn’t exist. On the box: <code>python3 examples/agent.py</code>, then open <code>http://127.0.0.1:8090/</code> there (or through an SSH tunnel).
+  </div>
+  <form class="callout" id="ask-token" hidden>
+    <div class="callout-title">The agent wants its token</div>
+    <div class="row wrap"><input class="input mono" type="password" name="token" autocomplete="off" aria-label="Token"><button class="btn primary">Use it</button></div>
+  </form>
+
+  <div class="grid">
+    <div id="card"></div>
+    <div class="panel"><div class="panel-head"><h3>Now</h3><span class="sub" id="cpus"></span></div><div class="gauges" id="gauges"></div></div>
+  </div>
+
+  <section>
+    <div class="section-head"><h2 class="section-title">Temperatures</h2></div>
+    <div class="grid" id="temps"></div>
+  </section>
+
+  <div class="grid">
+    <div class="panel"><div class="panel-head"><h3>CPU</h3><span class="sub">since this page opened</span></div><div id="cpu-line"></div></div>
+    <div class="panel"><div class="panel-head"><h3>Network</h3><span class="sub">per second</span></div>
+      <div class="table-wrap"><table class="table stack"><thead><tr><th scope="col">Interface</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th></tr></thead><tbody id="net"></tbody></table></div></div>
+  </div>
+
+  <section>
+    <div class="section-head"><h2 class="section-title">What it said</h2><span class="sub">the last answer of <code>GET /status</code></span></div>
+    <div class="panel" id="raw"></div>
+  </section>
+</div>
+</main>
+
+<script>
+  const TOKEN = 'dash-agent.token';
+  const tokenOf = () => { try { return sessionStorage.getItem(TOKEN) || ''; } catch { return ''; } };
+  const bytes = (n) => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; } return `${Dash.fmt.num(n, n < 10 && i ? 1 : 0)} ${u[i]}`; };
+  const cpuPoints = [];
+  let before = null, madeUp = false, json = null;
+
+  // a box that doesn't exist, for when no agent answers
+  const t0 = Date.now(), fakeNet = { eth0: [8.1e9, 1.2e9], wlan0: [3.4e8, 6.1e7] };
+  const fake = () => {
+    const s = (Date.now() - t0) / 1000;
+    for (const [k, v] of Object.entries(fakeNet)) { v[0] += 2e5 + Math.random() * 4e5; v[1] += 3e4 + Math.random() * 6e4; }
+    return { name: 'garden-pi', kind: 'Linux box', model: 'Single-board computer, 4 GB', os: 'Debian GNU/Linux 12', firmware: '6.6.31', lastSeen: Date.now() / 1000,
+      uptime: 1209600 + Math.round(s), cpus: 4, cpu: +(0.18 + 0.12 * Math.sin(s / 20) + Math.random() * 0.06).toFixed(3), load: [0.42, 0.37, 0.31],
+      memory: { total: 4e9, available: 1.6e9 - 1e7 * Math.sin(s / 30) }, disk: { total: 64e9, used: 31e9 },
+      temps: [{ label: 'cpu-thermal', value: +(52 + 3 * Math.sin(s / 25)).toFixed(1) }], net: Object.entries(fakeNet).map(([name, [rx, tx]]) => ({ name, rx, tx })) };
+  };
+
+  const draw = (st) => {
+    const now = Date.now();
+    Dash.render('card', Dash.device({ ...st, id: 'box', model: [st.model, st.os].filter(Boolean).join(' · ') }, { heading: 2 }));
+    Dash.render('cpus', st.cpus ? `${st.cpus} CPUs${st.load ? ` · load ${st.load.map((v) => v.toFixed(2)).join(' ')}` : ''}` : '');
+    const parts = [];
+    if (st.cpu != null) parts.push(Dash.gauge(st.cpu, { name: 'CPU', sub: st.load ? `load ${st.load[0].toFixed(2)}` : '' }));
+    if (st.memory) { const used = st.memory.total - st.memory.available; parts.push(Dash.gauge(used / st.memory.total, { name: 'Memory', sub: `${bytes(used)} of ${bytes(st.memory.total)}` })); }
+    if (st.disk) parts.push(Dash.gauge(st.disk.used / st.disk.total, { name: 'Disk', sub: `${bytes(st.disk.used)} of ${bytes(st.disk.total)}` }));
+    Dash.render('gauges', parts.join(''));
+    Dash.render('temps', (st.temps || []).map((t) => `<div class="card">${Dash.reading(t.value, { label: t.label, unit: '°C', warn: [null, 70], bad: [null, 85], min: 20, max: 100, at: st.lastSeen })}</div>`).join('')
+      || '<div class="empty">This box has no temperature sensors that Linux shows.</div>');
+    if (st.cpu != null) { cpuPoints.push([now, Math.round(st.cpu * 1000) / 10]); if (cpuPoints.length > 1800) cpuPoints.shift(); }
+    Dash.lines('cpu-line', [{ label: 'CPU', points: cpuPoints }], { label: 'CPU busy', format: (v) => v.toFixed(1) + '%', min: 0, max: 100 });
+    const rates = (st.net || []).map((n) => {
+      const was = before && before.at && (before.net || []).find((b) => b.name === n.name), dt = was ? (now - before.at) / 1000 : 0;
+      return { name: n.name, rx: dt ? Math.max(0, (n.rx - was.rx) / dt) : null, tx: dt ? Math.max(0, (n.tx - was.tx) / dt) : null };
+    });
+    Dash.render('net', rates.map((r) => `<tr data-key="${Dash.esc(r.name)}"><td data-label="Interface" class="main mono">${Dash.esc(r.name)}</td><td data-label="In" class="num">${r.rx == null ? '—' : bytes(r.rx) + '/s'}</td><td data-label="Out" class="num">${r.tx == null ? '—' : bytes(r.tx) + '/s'}</td></tr>`).join('')
+      || '<tr><td colspan="3" class="muted">No interfaces</td></tr>');
+    before = { at: now, net: st.net };
+    if (json) json.set(st); else json = Dash.json('raw', st, { open: 1, copy: true, label: 'Status' });
+  };
+
+  const refresh = async () => {
+    if (madeUp) return draw(fake());
+    let st;
+    try {
+      const token = tokenOf();
+      st = await Dash.api('status', { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+    } catch (err) {
+      if (err.status === 401) { document.getElementById('ask-token').hidden = false; throw new Error('The agent wants its token'); }
+      if (!before && (err.status === 404 || !err.status)) { // no agent here at all: the made-up box
+        madeUp = true;
+        document.getElementById('made-up').hidden = false;
+        return draw(fake());
+      }
+      throw err;
+    }
+    document.getElementById('ask-token').hidden = true;
+    draw(st);
+  };
+  const poller = Dash.poll(refresh, 2000, { live: 'live' });
+  document.getElementById('ask-token').addEventListener('submit', (e) => {
+    e.preventDefault();
+    try { sessionStorage.setItem(TOKEN, e.target.token.value.trim()); } catch { /* storage blocked: asked again next time */ }
+    e.target.token.value = '';
+    poller.now();
+  });
+</script>
+</body>
+</html>

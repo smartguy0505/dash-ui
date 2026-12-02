@@ -34,7 +34,7 @@ const server = createServer(async (req, res) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${server.address().port}/`;
 
-const PAGES = ['index.html', 'examples/overview.html', 'examples/portfolio.html', 'examples/fleet.html', 'examples/login.html', 'examples/starter.html', 'examples/utilities.html', 'examples/devices.html',
+const PAGES = ['index.html', 'examples/overview.html', 'examples/portfolio.html', 'examples/fleet.html', 'examples/login.html', 'examples/starter.html', 'examples/utilities.html', 'examples/devices.html', 'examples/linux.html',
   ...(await readdir(join(root, 'docs'))).filter((f) => f.endsWith('.html')).sort().map((f) => 'docs/' + f)];
 const WIDTHS = [390, 700, 860, 1440];
 const shots = process.env.SHOTS === '1';
@@ -118,7 +118,9 @@ for (const page of PAGES) {
       const tab = await ctx.newPage();
       const where = `${page} ${width} ${scheme}`;
       tab.on('pageerror', (e) => problems.push(`${where}: ${e.message}`));
-      tab.on('console', (m) => { if (m.type() === 'error') problems.push(`${where}: console: ${m.text()}`); });
+      // (examples/linux.html asks for status, finds no agent on this server, and says so on the page: that 404 is how it knows)
+      const expected = (m) => page === 'examples/linux.html' && /404/.test(m.text()) && new URL(m.location().url).pathname === '/examples/status';
+      tab.on('console', (m) => { if (m.type() === 'error' && !expected(m)) problems.push(`${where}: console: ${m.text()}`); });
       await tab.goto(base + page, { waitUntil: 'load' });
       await tab.waitForTimeout(300);
       const over = await tab.evaluate(() => document.documentElement.scrollWidth - innerWidth);

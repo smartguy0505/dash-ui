@@ -22,6 +22,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
+import { mqttBroker, mqttPublish } from './mqtt-broker.mjs';
 
 let chromium;
 try {
@@ -46,6 +47,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end('not found');
   }
 });
+const broker = mqttBroker(server); // MQTT over a WebSocket at /mqtt, for Dash.mqtt (1.20)
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const url = `http://127.0.0.1:${server.address().port}/test/behaviour.html`;
 
@@ -5536,6 +5538,219 @@ let reference;
     const r = await tab.evaluate(() => [document.documentElement.scrollWidth, ...[...document.querySelectorAll('.device, .pin, .console-send')].map((e) => Math.round(e.getBoundingClientRect().right))]);
     return [r[0] === 390 && r.slice(1).every((x) => x <= 390), r.join()];
   }, { width: 390 });
+}
+
+// ---- 1.20 connections (test/connect.html): Dash.serial against a strict stand-in for navigator.serial, Dash.mqtt against test/mqtt-broker.mjs
+// The packets are compared byte for byte with the layouts of MQTT 3.1.1 (section 3), written out here by hand.
+{
+  const test = async (name, fn, { expect } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width: 1000, height: 800 }, locale: 'en-US', reducedMotion: 'reduce' });
+    const tab = await ctx.newPage();
+    tab.setDefaultTimeout(5000);
+    tab.on('pageerror', (e) => { if (!(expect && expect.test(e.message))) errors.push(e.message); });
+    broker.reset();
+    await tab.goto(url.replace('behaviour.html', 'connect.html'), { waitUntil: 'load' });
+    let t;
+    try {
+      const [ok, detail] = await Promise.race([fn(tab), new Promise((_, no) => { t = setTimeout(() => no(new Error('it takes too long')), 30000); })]);
+      check('1.20 connections: ' + name, ok, detail);
+    } catch (e) { check('1.20 connections: ' + name, false, 'threw ' + String(e && e.message).split('\n')[0]); }
+    clearTimeout(t);
+    await tab.evaluate(() => window.mq && window.mq.close()).catch(() => {});
+    await ctx.close();
+  };
+  const is = (got, want) => [JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)];
+  const logOf = (tab) => tab.evaluate(() => log.splice(0).join(' | '));
+  const until = async (tab, fn, arg, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await tab.evaluate(fn, arg)) return true; await tab.waitForTimeout(40); } return false; };
+  const hex = (s) => Buffer.from(s, 'utf8').toString('hex');
+  const got = (head) => broker.got.filter((g) => g.head === head).map((g) => g.hex);
+  const waitGot = async (head, n = 1, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end && got(head).length < n) await new Promise((ok) => setTimeout(ok, 30)); return got(head); };
+
+  await test('serial: with no Web Serial, open() gives false and says why, and nothing throws', async (tab) => {
+    const out = await tab.evaluate(async () => {
+      Object.defineProperty(navigator, 'serial', { configurable: true, value: undefined });
+      const said = [];
+      const s = Dash.serial({ onState: (state, why) => said.push(`${state}: ${why}`) });
+      return [s.supported, await s.open(), s.state, said.join(), await s.send('x').then(() => 'sent', (e) => e.message)];
+    });
+    return is(out, [false, false, 'unavailable', 'unavailable: This browser has no Web Serial (Chrome, Edge and Opera on a computer have it)', 'Not connected']);
+  });
+
+  await test('serial: the chooser only from a click; open at its baud rate with its signals set; bytes go to the console, lines and JSON to onLine', async (tab) => {
+    const out = [await tab.evaluate(() => board.open()), await logOf(tab)];
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    out.push(await logOf(tab), await tab.evaluate(() => [ports[0].signals.join(), term.isReady]));
+    const empty = await tab.evaluate(() => { term.write('x\r'); term.write(''); term.write('\n'); const l = term.log.lines.map((x) => x.text); term.clear(); return l; }); // an empty write keeps the \r's end
+    await tab.evaluate(() => { const p = ports[0]; p.say('boot ok\r'); p.say(new Uint8Array([0x0a, 0x7b, 0x22, 0x74, 0x22, 0x3a, 0x32, 0x31, 0x2e, 0x35, 0x2c, 0x22, 0x75, 0x22, 0x3a, 0x22, 0xc2])); p.say(new Uint8Array([0xb0, 0x43, 0x22, 0x7d, 0x0a, 0x3e, 0x20])); });
+    await tab.waitForTimeout(450);
+    out.push(await tab.evaluate(() => lines.join(' / ')), await tab.locator('#term .log-text').evaluateAll((ls) => ls.map((l) => l.textContent).join(' / ')), empty);
+    return is(out, [false, 'state opening | state closed: Must be handling a user gesture to show a permission request.',
+      'state opening | asked | A open 9600 | state open', ['{"dataTerminalReady":false}', true], 'boot ok / ={"t":21.5,"u":"°C"}', 'boot ok / {"t":21.5,"u":"°C"} / > ', ['x']]);
+  });
+
+  await test('serial: writes go one after another, in order; a framing error doesn’t close it; a slip in the page’s onLine doesn’t stop the reading', async (tab) => {
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    await tab.locator('#term .console-send input').fill('led on');
+    const sent = tab.evaluate(() => Promise.all([board.send('a\n'), board.send(new Uint8Array([0x62, 0x0a])), board.send('c\n')]).then(() => 'all sent', (e) => e.message));
+    await tab.keyboard.press('Enter');
+    const out = [await sent];
+    await tab.waitForTimeout(60);
+    out.push(await tab.evaluate(() => ports[0].written.join('')));
+    await tab.evaluate(() => { ports[0].glitch(); });
+    await tab.waitForTimeout(60);
+    await tab.evaluate(() => { ports[0].say('after\nthrow\nnext\n'); });
+    await tab.waitForTimeout(100);
+    out.push(await tab.evaluate(() => [board.state, lines.join(' / ')]));
+    return is(out, ['all sent', 'a\nb\nc\nled on\n', ['open', 'after / throw / next']]);
+  }, { expect: /on purpose/ });
+
+  await test('serial: close() cancels, lets go and closes, in that order; open() again asks nothing; a device that goes away closes it', async (tab) => {
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    await logOf(tab);
+    // a send asked for once close() has begun is refused, and the port closes
+    const out = [await tab.evaluate(() => Promise.all([board.close(), board.send('late\n').then(() => 'sent', (e) => e.message)]).then(([, sent]) => [board.state, sent])), await logOf(tab), await tab.locator('#term .console-note').innerText()];
+    await tab.click('#connect');
+    await until(tab, () => board.state === 'open');
+    out.push(await logOf(tab));
+    await tab.evaluate(() => { ports[0].slow = 150; ports[0].unplug(); });
+    await tab.waitForTimeout(40);
+    // close() while it goes away by itself: one "closed", with why, and close() is done when the port is
+    out.push(await tab.evaluate(() => board.close().then(() => [board.state, ports[0].isOpen])));
+    await tab.waitForTimeout(250);
+    out.push(await logOf(tab), await tab.evaluate(() => board.send('x').then(() => 'sent', (e) => e.message)));
+    await tab.locator('#term .console-send input').fill('led off');
+    await tab.keyboard.press('Enter');
+    out.push(await tab.evaluate(() => ports[0].written.length));
+    return is(out, [['closed', 'Not connected'], 'A cancel | A close | state closed', 'Not connected', 'state opening | A open 9600 | state open', ['closed', false],
+      'A close | state closed: The device went away (The device has been lost.)', 'Not connected', 0]);
+  });
+
+  await test('serial: the chooser closed with nothing picked says so and asks again next time; filters go to the chooser', async (tab) => {
+    await tab.evaluate(() => { window.choose = null; });
+    await tab.click('#other');
+    await until(tab, () => other.state === 'closed' && log.length > 2);
+    const out = [await logOf(tab)];
+    await tab.evaluate(() => { window.choose = 1; });
+    await tab.click('#other');
+    await until(tab, () => other.state === 'open');
+    out.push(await logOf(tab), await tab.evaluate(() => other.port === ports[1]));
+    return is(out, ['other opening | asked [{"usbVendorId":1155}] | other closed: No port was chosen', 'other opening | asked [{"usbVendorId":1155}] | B open 115200 | other open', true]);
+  });
+
+  await test('mqtt: CONNECT and SUBSCRIBE byte for byte as 3.1.1 lays them out; the top bar says Live', async (tab) => {
+    await tab.evaluate(() => { window.said = []; window.mq = Dash.mqtt('/mqtt', { clientId: 'dashtest', username: 'ada', password: 'secret', live: 'live', onState: (s, why) => said.push(s + (why ? ': ' + why : '')) }); });
+    await until(tab, () => mq.state === 'open');
+    await tab.evaluate(() => { mq.subscribe('home/+/air', () => {}); mq.subscribe('home/+/air', () => {}); }); // the second listener asks nothing more
+    const subs = await waitGot(0x82);
+    await tab.waitForTimeout(100);
+    // CONNECT: 0x10, remaining 33; "MQTT", level 4, flags user + password + clean (0xc2), keep alive 60; id, user, password
+    const connect = '1021' + '0004' + hex('MQTT') + '04' + 'c2' + '003c' + '0008' + hex('dashtest') + '0003' + hex('ada') + '0006' + hex('secret');
+    // SUBSCRIBE: 0x82 (flags 0010), remaining 15; packet id 1; "home/+/air", QoS 0
+    const subscribe = '820f' + '0001' + '000a' + hex('home/+/air') + '00';
+    return is([got(0x10)[0] === connect || got(0x10)[0], subs.join() === subscribe || subs.join(), got(0x82).length, await tab.evaluate(() => said.join(' > ')), await tab.locator('#live').innerText(), broker.errors.join()],
+      [true, true, 1, 'connecting > open', 'Live', '']);
+  });
+
+  await test('mqtt: + and # take what they should, # the level above too, neither a $ topic; UTF-8 topics both ways; JSON read; publish while closed gives false', async (tab) => {
+    await tab.evaluate(() => {
+      window.heard = [];
+      window.mq = Dash.mqtt('/mqtt');
+      for (const f of ['home/+/air', 'home/#', 'küche/#', '#']) mq.subscribe(f, (text, topic, m) => heard.push(`${f} ← ${topic}: ${text}${m.value !== undefined ? ' =' + JSON.stringify(m.value) : ''}${m.retained ? ' (kept)' : ''}`));
+    });
+    await until(tab, () => mq.state === 'open');
+    await waitGot(0x82);
+    await new Promise((ok) => setTimeout(ok, 100));
+    broker.publish('home/kitchen/air', '{"t":21}');
+    broker.publish('home', 'top');
+    broker.raw(mqttPublish('$SYS/load', '1'));
+    const pub = await tab.evaluate(() => [mq.publish('küche/licht', 'an'), mq.publish('home/fan', { on: true }, { retain: true })]);
+    await until(tab, () => heard.length >= 9);
+    await tab.evaluate(() => mq.subscribe('home/fan', () => {})); // a new filter: the broker sends what it kept, marked so
+    await until(tab, () => heard.length >= 11);
+    await tab.waitForTimeout(150);
+    const heard = await tab.evaluate(() => heard.sort());
+    const out = [pub, heard, got(0x30).concat(got(0x31)), broker.errors.join()];
+    await tab.evaluate(() => mq.close());
+    out.push(await tab.evaluate(() => [mq.state, mq.publish('home/x', '1')]));
+    return is(out, [[true, true], [
+      '# ← home/fan: {"on":true} ={"on":true}', '# ← home/fan: {"on":true} ={"on":true} (kept)', '# ← home/kitchen/air: {"t":21} ={"t":21}', '# ← home: top', '# ← küche/licht: an',
+      'home/# ← home/fan: {"on":true} ={"on":true}', 'home/# ← home/fan: {"on":true} ={"on":true} (kept)', 'home/# ← home/kitchen/air: {"t":21} ={"t":21}', 'home/# ← home: top', 'home/+/air ← home/kitchen/air: {"t":21} ={"t":21}', 'küche/# ← küche/licht: an'],
+    // PUBLISH QoS 0: 0x30 (0x31 kept), the topic's length in bytes ("küche/licht" is 12), the payload as it is
+    ['3010' + '000c' + hex('küche/licht') + hex('an'), '3115' + '0008' + hex('home/fan') + hex('{"on":true}')], '', ['closed', false]]);
+  });
+
+  await test('mqtt: two packets in one frame, one cut across frames, one too long (left out, even cut up), and one that isn’t MQTT (connects again)', async (tab) => {
+    await tab.evaluate(() => { window.heard = []; window.said = []; window.mq = Dash.mqtt('/mqtt', { maxMessage: 64, onError: (e) => said.push(e) }); mq.subscribe('t/#', (text, topic) => heard.push(`${topic}=${text}`)); });
+    await until(tab, () => mq.state === 'open');
+    await waitGot(0x82);
+    const a = mqttPublish('t/1', 'one'), b = mqttPublish('t/2', 'two'), c = mqttPublish('t/3', 'three'), big = mqttPublish('t/big', 'x'.repeat(200));
+    broker.raw(Buffer.concat([a, b]));
+    await until(tab, () => heard.length >= 2, null, 1000);
+    const both = await tab.evaluate(() => heard.join(' ')); // both, before anything else comes
+    broker.raw(c, [1, 4]);
+    broker.raw(Buffer.concat([big, mqttPublish('t/4', 'four')]), [2, 50, 120]);
+    await until(tab, () => heard.length >= 4);
+    const out = [await tab.evaluate(() => [heard.join(' '), said.join()])];
+    const id = await tab.evaluate(() => mq.clientId);
+    broker.raw(Buffer.from([0x30, 0xff, 0xff, 0xff, 0xff, 0x7f]));
+    await until(tab, () => mq.state !== 'open');
+    await until(tab, () => mq.state === 'open', null, 4000);
+    await waitGot(0x82, 2);
+    out.push(await tab.evaluate((before) => [said.slice(1).join(), mq.state, mq.clientId !== before], id), got(0x82).length);
+    out.unshift(both);
+    return is(out, ['t/1=one t/2=two', ['t/1=one t/2=two t/3=three t/4=four', 'A message of 207 bytes was left out: more than maxMessage'], ['The broker sent something that isn’t MQTT', 'open', true], 2]);
+  });
+
+  await test('mqtt: after a drop it says so, connects again under a new name and subscribes again; a wrong password and a refused subscription are said, without trying again', async (tab) => {
+    await tab.evaluate(() => { window.said = []; window.mq = Dash.mqtt('/mqtt', { onState: (s, why) => said.push(s + (why ? ': ' + why : '')) }); mq.subscribe('a/#', () => {}); });
+    await until(tab, () => mq.state === 'open');
+    await waitGot(0x82);
+    const first = await tab.evaluate(() => mq.clientId);
+    broker.kick();
+    await until(tab, () => mq.state === 'closed');
+    const away = await tab.evaluate(() => mq.publish('a/1', 'x'));
+    await until(tab, () => mq.state === 'open', null, 4000);
+    await waitGot(0x82, 2);
+    const out = [away, await tab.evaluate((f) => [said.join(' > '), mq.clientId !== f, /^dash[a-z0-9]{12}$/.test(mq.clientId)], first), broker.got.filter((g) => g.head === 0x82).map((g) => g.client).filter((c, i, all) => all.indexOf(c) === i).length];
+    broker.holdConnack = true; // the line is open, CONNECT sent, no answer yet: not connected
+    await tab.evaluate(() => { window.early = Dash.mqtt('/mqtt'); });
+    await waitGot(0x10, 4);
+    out.push(await tab.evaluate(() => [early.state, early.publish('a/1', 'x')]), got(0x30).length);
+    broker.release();
+    await until(tab, () => early.state === 'open');
+    await tab.evaluate(() => early.close());
+    broker.refuse.add('secret/#');
+    await tab.evaluate(() => { window.errs = []; window.mq2 = Dash.mqtt('/mqtt', { onError: (e) => errs.push(e) }); mq2.subscribe('secret/#', () => {}); window.bad = Dash.mqtt('/mqtt', { username: 'ada', password: 'nope', onState: (s, why) => errs.push(s + (why ? ': ' + why : '')) }); });
+    await tab.waitForTimeout(2500);
+    out.push(await tab.evaluate(() => { const e = errs.join(' > '); mq2.close(); bad.close(); return [e, bad.state]; }), broker.got.filter((g) => g.head === 0x10 && g.hex.includes(hex('nope'))).length);
+    return is(out, [false, ['connecting > open > closed: The connection was lost > connecting > open', true, true], 2, ['connecting', false], 0,
+      ['connecting > The broker refused the subscription to secret/# > closed: Wrong user name or password', 'closed'], 1].map((x) => x));
+  });
+
+  await test('mqtt: a ping when quiet, and a line that doesn’t answer is dropped and made again; QoS 1 gets its PUBACK; the last listener off unsubscribes; close() says DISCONNECT', async (tab) => {
+    await tab.evaluate(() => { window.said = []; window.mq = Dash.mqtt('/mqtt', { keepAlive: 2, onState: (s, why) => said.push(s + (why ? ': ' + why : '')) }); window.off = [mq.subscribe('q/#', () => {}), mq.subscribe('q/#', () => {})]; });
+    await until(tab, () => mq.state === 'open');
+    const pings = await waitGot(0xc0, 1, 3000);
+    broker.raw(mqttPublish('q/1', 'x', { qos: 1, pid: 7 }));
+    const acks = await waitGot(0x40, 1);
+    await tab.evaluate(() => off[0]());
+    await new Promise((ok) => setTimeout(ok, 150));
+    const early = got(0xa2).length;
+    await tab.evaluate(() => off[1]());
+    const unsub = await waitGot(0xa2);
+    broker.quietPings = true;
+    await until(tab, () => said.includes('closed: The connection was lost'), null, 6000);
+    broker.quietPings = false;
+    await until(tab, () => mq.state === 'open', null, 4000);
+    await tab.evaluate(() => mq.close());
+    const bye = await waitGot(0xe0);
+    // UNSUBSCRIBE: 0xa2 (flags 0010), remaining 7: packet id 2 (SUBSCRIBE had 1), "q/#"
+    return is([pings[0], acks[0], early, unsub[0], await tab.evaluate(() => said.join(' > ')), bye[0], broker.errors.join()],
+      ['c000', '40020007', 0, 'a207' + '0002' + '0003' + hex('q/#'), 'connecting > open > closed: The connection was lost > connecting > open > closed', 'e000', '']);
+  });
 }
 
 await browser.close();
