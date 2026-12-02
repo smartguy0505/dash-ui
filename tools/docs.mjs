@@ -41,6 +41,7 @@ export const PAGES = [
   ['navigation', 'Navigation', 'Components', 'The sidebar with its groups and its drawer, the section being read, the command palette, tabs, breadcrumbs, steps and pages.'],
   ['overlays', 'Modals and popups', 'Components', 'Modals, dialogs, drawers, questions, popups, menus and tooltips.'],
   ['feedback', 'Feedback', 'Components', 'Toasts, notices, the live status, flashes, empty states and loading lines.'],
+  ['devices', 'Devices', 'Components', 'Device cards, signal and battery, sensor readings, a board’s pins and a console: for boards, sensor nodes and small Linux boxes.'],
   ['privacy', 'Privacy and sign-in', 'Components', 'Hiding amounts and addresses behind an eye, and the sign-in page.'],
   ['helpers', 'dash.js helpers', 'JavaScript', 'Formatting, times, rendering, fetching and polling, the store, keys, search and the page hash.'],
   ['utilities', 'Utility classes', 'Utilities', 'dash-utils.css: what it is, how a utility beats the kit, variants, widths, dark and print.'],

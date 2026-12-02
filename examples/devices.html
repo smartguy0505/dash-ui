@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devices · dash-ui example</title>
+<link rel="stylesheet" href="../dash.css">
+<script src="../dash.js"></script>
+</head>
+<body>
+<!-- a page for devices: sensor nodes on small boards, a gateway that is a small Linux box, and a board on the bench with its
+     pins and its console. Everything here is made up, and nothing talks to a real device: fake() stands in for the network
+     and the serial line. IPs are from the documentation ranges. -->
+<header class="topbar">
+  <div class="brand"><span class="mark">iot</span><h1>Devices</h1></div>
+  <nav class="seg lg" aria-label="Views" id="views">
+    <a href="#fleet" aria-current="page">Fleet</a><a href="#gateway">Gateway</a><a href="#bench">Bench</a>
+  </nav>
+  <div class="top-right"><span id="live"></span></div>
+</header>
+
+<main class="page wide">
+  <div class="stats" id="stats"></div>
+
+  <section class="section" id="fleet">
+    <div class="section-head"><h2 class="section-title">Fleet</h2><span class="sub">every 3 s; a device not heard from turns late after 1 min, offline after 5</span></div>
+    <div class="grid" id="cards"></div>
+  </section>
+
+  <section class="section" id="gateway">
+    <div class="section-head"><h2 class="section-title">Gateway</h2><span class="sub">gateway-2, a small Linux box: what it says at <code>GET /status</code></span></div>
+    <div class="grid">
+      <div class="panel"><div class="panel-head"><h3>Now</h3><span class="sub" id="gw-seen"></span></div><div class="gauges" id="gw-gauges"></div><div class="stats" id="gw-stats"></div></div>
+      <div class="panel"><div class="panel-head"><h3>CPU temperature</h3><span class="sub">last hour</span></div><div id="gw-temp"></div></div>
+    </div>
+  </section>
+
+  <section class="section" id="bench">
+    <div class="section-head"><h2 class="section-title">Bench</h2><span class="sub">bench-5, a board on USB: its pins, and its console</span></div>
+    <div class="grid">
+      <div class="panel"><div class="panel-head"><h3>Port A</h3><span class="read">press an output; it waits for the board</span></div><div id="pins"></div></div>
+      <div class="panel"><div class="panel-head"><h3>Console</h3><span class="read">help, led on, led off, temp</span></div><div id="term"></div></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2 class="section-title">All devices</h2></div>
+    <div class="table-wrap"><table class="table stack">
+      <thead><tr><th scope="col">Device</th><th scope="col">State</th><th scope="col">Signal</th><th scope="col">Battery</th><th scope="col">Firmware</th><th scope="col" class="num">Seen</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+  const t0 = Date.now();
+  // the made-up devices; lastSeen is what the server last heard
+  const devices = [
+    { id: 'gh-1', name: 'greenhouse-1', kind: 'sensor node', model: 'STM32 board', firmware: '2.3.1', signal: -61, battery: 76, uptime: 93784, soil: 31, air: 22.4 },
+    { id: 'gw-2', name: 'gateway-2', kind: 'Linux box', firmware: '6.1.40', ip: '192.0.2.40', signal: -55, uptime: 1209600 },
+    { id: 'gh-3', name: 'greenhouse-3', kind: 'sensor node', model: 'STM32 board', firmware: '2.3.0', signal: -83, battery: 18, uptime: 4120, soil: 22, air: 27.6 },
+    { id: 'ws-4', name: 'weather-4', kind: 'weather station', firmware: '0.9.2', signal: -70, battery: 64, charging: true, uptime: 302400, air: 8.4, wind: 22 },
+    { id: 'pump-6', name: 'pump-6', kind: 'controller', firmware: '1.0.4', battery: 7, lastSeen: t0 - 400e3, flow: 12.5 },
+    { id: 'cam-7', name: 'camera-7', kind: 'camera', state: 'updating', ip: '192.0.2.71' },
+  ];
+  // stands in for the network: an answer after a moment, sometimes none
+  const fake = (value, ms = 120) => new Promise((ok) => setTimeout(() => ok(value), ms));
+  const jiggle = (v, by, d = 1) => +(v + (Math.random() - 0.5) * by).toFixed(d);
+  const temps = Array.from({ length: 60 }, (_, i) => [t0 - (59 - i) * 60e3, 48 + 6 * Math.sin(i / 9) + ((i * 7) % 3)]);
+  const gw = { cpu: 0.23, memory: 0.61, disk: 0.48, load: [0.42, 0.37, 0.31], temp: 52.5 };
+
+  const readingsOf = (d) => [
+    d.soil != null && { label: 'Soil', value: d.soil, unit: '%', digits: 0, warn: [25, null], bad: [15, null], at: d.lastSeen },
+    d.air != null && { label: 'Air', value: d.air, unit: '°C', warn: [5, 26], bad: [0, 32], min: -10, max: 40, at: d.lastSeen },
+    d.wind != null && { label: 'Wind', value: d.wind, unit: 'km/h', digits: 0, warn: [null, 50], at: d.lastSeen },
+    d.flow != null && { label: 'Flow', value: d.flow, unit: 'L/min', at: d.lastSeen },
+  ].filter(Boolean);
+  const draw = () => {
+    const states = devices.map((d) => Dash.deviceState(d));
+    const count = (s) => states.filter((x) => x === s).length;
+    Dash.render('stats', Dash.stat('Online', count('online'), { note: `of ${devices.length} devices`, tone: 'ok' })
+      + Dash.stat('Late or offline', count('late') + count('offline'), { note: 'not heard from lately', tone: count('late') + count('offline') ? 'warn' : '' })
+      + Dash.stat('Low battery', devices.filter((d) => d.battery <= 20).length, { note: '20% or less' })
+      + Dash.stat('Greenhouse air', Dash.fmt.num((devices[0].air + devices[2].air) / 2, 1), { unit: '°C', note: 'mean of two' }));
+    Dash.render('cards', devices.map((d) => Dash.device(d, { readings: readingsOf(d),
+      actions: d.id === 'gw-2' ? '<a class="btn sm" href="#gateway">Details</a>' : d.kind === 'sensor node' ? `<button type="button" class="btn sm" data-ping="${Dash.esc(d.id)}">Ping</button>` : '' })).join(''));
+    Dash.render('rows', devices.map((d) => `<tr data-key="${Dash.esc(d.id)}"><td data-label="Device" class="main">${Dash.esc(d.name)}</td><td data-label="State">${Dash.deviceState.pill(d)}</td>`
+      + `<td data-label="Signal">${d.signal === undefined ? '' : Dash.signal(d.signal, { text: true })}</td><td data-label="Battery">${d.battery === undefined ? '' : Dash.battery(d.battery, { charging: d.charging })}</td>`
+      + `<td data-label="Firmware" class="mono">${Dash.esc(d.firmware ?? '')}</td><td data-label="Seen" class="num">${Dash.ago(d.lastSeen)}</td></tr>`).join(''));
+    Dash.render('gw-gauges', Dash.gauge(gw.cpu, { name: 'CPU', sub: '4 cores' }) + Dash.gauge(gw.memory, { name: 'Memory', sub: `${Dash.fmt.num(gw.memory * 4, 1)} of 4 GB` }) + Dash.gauge(gw.disk, { name: 'Disk', sub: `${Math.round(gw.disk * 64)} of 64 GB` }));
+    Dash.render('gw-stats', `<div class="card">${Dash.reading(gw.temp, { label: 'CPU', unit: '°C', warn: [null, 70], bad: [null, 80], min: 30, max: 90, at: devices[1].lastSeen })}</div>`
+      + Dash.stat('Load', gw.load[0].toFixed(2), { note: `${gw.load[1].toFixed(2)} and ${gw.load[2].toFixed(2)} over 5 and 15 min` }) + Dash.stat('Up', Dash.fmt.dur(devices[1].uptime * 1000)));
+    Dash.render('gw-seen', `seen ${Dash.ago(devices[1].lastSeen)}`);
+    Dash.lines('gw-temp', [{ label: 'CPU', points: temps }], { label: 'CPU temperature', format: (v) => v.toFixed(1) + ' °C', refs: [{ value: 70, label: 'Warm 70 °C', tone: 'warn' }] });
+  };
+
+  // what the server says every 3 s (made up): who was heard from, and what they read
+  const refresh = async () => {
+    const now = Date.now();
+    await fake(null);
+    for (const d of devices) {
+      if (d.id === 'pump-6') continue; // gone quiet
+      if (d.id === 'gh-3' && now - t0 > 70e3) continue; // goes quiet after a minute
+      d.lastSeen = now;
+      if (d.uptime != null) d.uptime += 3;
+      if (d.signal != null) d.signal = Math.round(jiggle(d.signal, 4, 0));
+      if (d.air != null) d.air = jiggle(d.air, 0.6);
+      if (d.soil != null) d.soil = Math.max(0, Math.round(jiggle(d.soil, 2, 0)));
+    }
+    Object.assign(gw, { cpu: Math.min(1, Math.max(0, jiggle(gw.cpu, 0.15, 2))), temp: jiggle(gw.temp, 1.5) });
+    temps.push([now, gw.temp]);
+    if (temps.length > 60 * 20) temps.shift();
+    draw();
+  };
+  Dash.poll(refresh, 3000, { live: 'live' });
+  Dash.on('cards', 'click', '[data-ping]', (e, b) => { b.disabled = true; fake(null, 600).then(() => { b.disabled = false; Dash.toast(`${b.dataset.ping} answered in ${40 + Math.round(Math.random() * 60)} ms`, 'ok'); }); });
+
+  // the board on the bench: its pins, and a console on its serial line (both made up: the board answers after a moment)
+  const board = { PA5: 1, PA6: 0, PA8: 0 };
+  const pins = Dash.pins('pins', { label: 'Port A', onSet: (pin, value) => fake(null, 350).then(() => {
+    if (pin.name === 'PA8') throw new Error('PA8 is held by the timer');
+    board[pin.name] = value;
+    term.write(`[io] ${pin.name} = ${value}\r\n`);
+    return value;
+  }), pins: [
+    { name: 'PA0', mode: 'analog', label: 'Light', value: 2.51, unit: 'V' }, { name: 'PA1', mode: 'pwm', label: 'Dimmer', value: 0.42 },
+    { name: 'PA2', mode: 'uart', label: 'TX' }, { name: 'PA3', mode: 'uart', label: 'RX' },
+    { name: 'PA5', mode: 'out', label: 'LED', value: board.PA5 }, { name: 'PA6', mode: 'in', label: 'Button', value: board.PA6 },
+    { name: 'PA8', mode: 'out', label: 'Buzzer', value: board.PA8 }, { name: 'GND', mode: 'ground' },
+  ] });
+  setInterval(() => pins.update(pins.pins.map((p) => (p.name === 'PA0' ? { ...p, value: jiggle(2.5, 0.4, 2) } : p.name === 'PA6' ? { ...p, value: Math.random() < 0.2 ? 1 : 0 } : p))), 2000);
+  const answers = {
+    help: 'commands: help, led on, led off, temp, uptime',
+    temp: () => `temp: ${devices[0].air.toFixed(1)} C`,
+    uptime: () => `up ${Dash.fmt.dur(Date.now() - t0 + 4120e3)}`,
+    'led on': () => { board.PA5 = 1; pins.update(pins.pins.map((p) => (p.name === 'PA5' ? { ...p, value: 1 } : p))); return 'LED is \u001b[32mon\u001b[0m'; },
+    'led off': () => { board.PA5 = 0; pins.update(pins.pins.map((p) => (p.name === 'PA5' ? { ...p, value: 0 } : p))); return 'LED is off'; },
+  };
+  const term = Dash.console('term', { height: 240, onSend: (text) => fake(null, 60).then(() => {
+    const ask = text.trim(), a = answers[ask];
+    setTimeout(() => term.write(`${a === undefined ? '\u001b[31munknown command:\u001b[0m ' + ask : typeof a === 'function' ? a() : a}\r\n> `), 120);
+  }) });
+  term.write('\u001b[1mbench-5\u001b[0m boot ok (firmware 3.0.1)\r\nsensors: light, button\r\n> ');
+</script>
+</body>
+</html>

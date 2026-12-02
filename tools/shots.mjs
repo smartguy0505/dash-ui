@@ -35,6 +35,8 @@ const SHOTS = [
     await tab.mouse.move(...await at('#week-board li[data-key="4"]', 0.3, 1.25), { steps: 6 });
   } },
   { name: 'palette', page: 'index.html', async do(tab) { await tab.keyboard.press('Control+k'); } },
+  { name: 'devices', page: 'examples/devices.html' },
+  { name: 'pins', page: 'index.html', at: '#devices' },
   { name: 'overview-phone', page: 'examples/overview.html', phone: true },
   { name: 'portfolio-phone', page: 'examples/portfolio.html', phone: true },
   { name: 'fleet-phone', page: 'examples/fleet.html', phone: true },

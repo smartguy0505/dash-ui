@@ -33,6 +33,10 @@ It's plain CSS and one plain script: no build step, no dependencies, no framewor
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/docs-dark.webp"><img src="screenshots/docs-light.webp" alt="The docs: a component, live, with its code under it"></picture><br><sub>The docs: every piece live, with its code</sub></td>
     <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/heatmap-dark.webp"><img src="screenshots/heatmap-light.webp" alt="A heatmap of a week by the hour, in the docs"></picture><br><sub>Heatmaps: <code>Dash.heatmap</code></sub></td>
   </tr>
+  <tr>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/devices-dark.webp"><img src="screenshots/devices-light.webp" alt="Devices: sensor nodes with signal, battery and readings, and how many are online"></picture></td>
+    <td width="50%"><picture><source media="(prefers-color-scheme: dark)" srcset="screenshots/pins-dark.webp"><img src="screenshots/pins-light.webp" alt="Device cards, a board's pins as a header, and a serial console"></picture></td>
+  </tr>
 </table>
 
 On a phone:
@@ -52,6 +56,7 @@ All data in them is made up. `node tools/shots.mjs` takes them again.
 | `examples/overview.html` | an agent-dash style page: top-bar limits, a collapsible sidebar, donut, gauges, column chart, cards |
 | `examples/portfolio.html` | balances and payout style: hero number, stats, toolbar, sortable paged table, editor dialog, live updates |
 | `examples/fleet.html` | fleet and leaderboard style: status banner, server cards, timeline lanes, leaderboard with server rows and a drawer |
+| `examples/devices.html` | devices: sensor nodes, a gateway that is a small Linux box, a board's pins and its console, all made up |
 | `examples/login.html` | the sign-in page |
 | `examples/starter.html` | the smallest useful page; copy it to start a new dashboard |
 | `examples/utilities.html` | a page laid out with `dash-utils.css` and no CSS of its own |
@@ -338,6 +343,14 @@ Surfaces and text: `--bg`, `--card`, `--soft` (a block inside a card, table head
 - `.log` (`Dash.log`): lines as they come, `.log-line` with `.log-time`, `.log-level`, `.log-source` and `.log-text`; `.log-tools` above, `.log-new` when there are new ones. `--log-h` is how tall it gets.
 - `.json` (`Dash.json`): a value to open and close, `.json-part` and `.json-row` with a `.json-key` and a `.json-str`, `.json-num`, `.json-bool` or `.json-null`.
 
+**Devices** (for boards, sensor nodes and small Linux boxes; the page brings the data)
+- `.device` (`Dash.device`): a device's card: `.device-head` with `.device-name` (its name and `.device-sub`: kind, model, firmware) and its state, `.device-meta` (signal, battery, `.device-ip`, uptime, last seen), `.device-readings`, `.device-actions`. `data-state` is its state; an offline one's readings are grey.
+- `.device-state` (`Dash.deviceState.pill`): online, late or offline from when it was last heard from, changing by itself as time passes; or a state of its own (updating, error, asleep).
+- `.signal` (`Dash.signal`): four `.signal-bars`, lit by `data-bars`. `.battery` (`Dash.battery`): a `.battery-body` with its `.battery-level`, and a `.battery-bolt` while it charges.
+- `.reading` (`Dash.reading`): a sensor's value with its unit, a `.reading-flag` (High, Too low …) outside its range, a `.reading-scale` with the range on it and a `.reading-mark` at the value, and its age; `[data-stale]` once it is old (`.reading-old`).
+- `.pins` › `.pin` (`Dash.pins`): a board's pins: `.pin-n` (its number on a header), `.pin-dot` in the colour of its mode, `.pin-name`, `.pin-label`, `.pin-mode`, `.pin-value`, `.pin-note`. An output that can be set is a `button.pin` (`aria-pressed`); `aria-busy` while it waits, `data-failed` when it didn't take. `.pins[data-header]` is two columns, numbered as on the board.
+- `.console` (`Dash.console`): a `.log` (`.console-log`) and a line to send (`.console-send`, `.console-note`).
+
 **Bars and charts** (the builders in dash.js write all of these)
 - `.bar`: also `.thin` and `.tinted`. `.meter` is the small top-bar version. `.split` shows parts of a whole. `.share` puts a bar and a percentage side by side.
 - `.legend`: `.legend-item` (an `i` swatch, a name and `b` for the value). `.legend.list` puts one per line.
@@ -434,6 +447,13 @@ Builders return HTML strings, with every value escaped. Put them in with `innerH
 | `Dash.palette({ items, key, recent, placeholder, label, empty, max, onPick })` | a box to find anything and do it. Items `{ label, sub, group, icon, keys, words, tone, disabled }` with `href` or `run(item)`, as a list or `(query) => list` (or a promise). Returns `{ open(query), close(), isOpen, update(items), stop() }` |
 | `Dash.keys('mod+k')` | HTML: a shortcut as key caps (`'g then s'`) |
 | `Dash.log(el, { lines, height, max, time, wrap, tools, live, filter, label })` | lines as they come, at the end until the reader scrolls up. Returns `{ add(x), clear(), filter(q), wrap(on), end(), text, lines, count, destroy() }` |
+| `Dash.device(d, { readings, actions, body, staleAfter, offlineAfter, signal, heading })` | a device's card from `{ id, name, kind, model, firmware, ip, lastSeen, state, signal, battery, charging, uptime }` (uptime in seconds); each part only when it is given |
+| `Dash.deviceState(d, { staleAfter, offlineAfter, now })`, `.pill(d, …)`, `.text` | `'online'` (heard from within `staleAfter`, 1 min), `'late'` (within `offlineAfter`, 5 min), `'offline'`, `'unknown'`, or `d.state`; the pill; the words |
+| `Dash.signal(v, { unit, scale, text, label })` | four bars: dBm by `scale` (`[-55, -67, -80, -90]`, Wi-Fi), or `unit: '%'`; `text: true` shows the number |
+| `Dash.battery(v, { charging, low, critical, text, label })` | a battery filled to `v` %, warn at `low` (20), bad at `critical` (10) |
+| `Dash.reading(v, { label, unit, digits, warn, bad, tone, min, max, at, staleAfter, note, size })` | a sensor's value. `warn` and `bad` are `[low, high]` (`null`: no limit), `min`/`max` draw a scale, `at` (when it was read) shows its age and makes it old after `staleAfter` (2 min) |
+| `Dash.pins(el, { pins, columns, numbers, onSet, timeout, label })` | a board's pins `{ name, label, mode, value, unit, digits }`; outputs are buttons when there is `onSet(pin, value)`. Returns `{ update(pins), pins, waiting, destroy() }` |
+| `Dash.console(el, { onSend, lines, eol, echo, history, idle, maxLine, max, height, tools, time, ready, note, label, placeholder })` | a serial-style console. Returns `{ write(text or bytes), add(lines), clear(), ready(on, note), isReady, sent, log, focus(), destroy() }` |
 | `Dash.json(el, value, { open, copy, label })`, `Dash.json.html(value, { open, max })` | what a value is made of. Returns `{ set(value), open(levels), value, destroy() }` |
 | `Dash.panes(el, { sizes, min, vertical, height, store, label, onChange })` | parts with a bar between them that can be moved (or `data-panes`, `data-sizes`, `data-min`, `data-vertical`). Returns `{ sizes, set(list), reset(), destroy() }` |
 | `Dash.key(combo, fn, { inInputs })` | a shortcut (`'/'`, `'g'`, `'mod+k'`, `'shift+?'`) that stays quiet while the reader types; returns a remover |
@@ -530,6 +550,26 @@ const work = Dash.board('work', {
 - A card is moved by mouse (anywhere on it) or finger (its grip), with the arrow keys on its grip, or from the grip's menu. Escape calls a drag off. `move: false`, or a function of the card, keeps it where it is.
 - Moves show at once and are saved one after another. One that rejects, or gives `false`, goes back, and so does what was moved after it. An update that comes in between waits; one from before the move doesn't undo it.
 - `.update(cards)`, `.cards`, `.columns(list)`, `.filter(text or test)`, `.count`, `.move(key, column, index)` (a promise of whether it stays there), `.redraw()`, `.destroy()`.
+
+**Devices.** None of these talks to a device: the page fetches, polls or listens, and draws (see the docs' [Talking to devices](docs/devices.html#talking)). Times (`lastSeen`, a reading's `at`) are ms, ISO text, or Unix seconds (a number below 10¹¹), as many devices send them.
+
+```js
+const draw = (list) => Dash.render('fleet', list.map((d) => Dash.device(d, {
+  readings: [{ label: 'Air', value: d.air, unit: '°C', warn: [5, 26], bad: [0, 32], min: -10, max: 40, at: d.lastSeen }],
+})).join(''));
+Dash.poll(() => Dash.api('/api/devices').then(draw), 5000, { live: 'live' });
+
+const pins = Dash.pins('pins', {
+  pins: [{ name: 'PA5', mode: 'out', label: 'LED', value: 1 }, { name: 'PA0', mode: 'analog', value: 2.51, unit: 'V' }],
+  onSet: (pin, value) => Dash.api(`/api/pins/${pin.name}`, { json: { value } }),   // shows only what the device confirms
+});
+const term = Dash.console('term', { onSend: (line) => port.send(line) });         // Enter sends the line and '\n'
+port.onData = (bytes) => term.write(bytes);                                     // lines are cut where they end
+```
+
+- `Dash.pins`: a press calls `onSet` with the other value and waits; what it gives back is the value (nothing, or an object such as the server's whole answer: as asked), and so is new data through `.update(pins)`. A refusal, or no answer within `timeout` (10 s), marks the pin Failed and keeps its value; a second press meanwhile does nothing.
+- `Dash.console`: `.write` takes text or bytes (UTF-8, cut anywhere). A line shows when it ends (`\n`, `\r\n`, `\r`), a prompt after `idle` ms (300) of quiet; control characters, a window's title and lines that only move the cursor are left out, colours show; `maxLine` (4096) cuts a long one. ↑ and ↓ bring back what was sent; `.ready(false, 'Not connected')` holds sending.
+- Not tried on a real device yet: all of it is checked against made-up data in a browser.
 
 **`Dash.form`.** What is wrong with a form shows under its fields, instead of in the browser's bubbles.
 

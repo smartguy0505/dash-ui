@@ -306,6 +306,18 @@
     </div>
   </section>
 
+  <!-- devices -->
+  <section class="section" id="devices">
+    <div class="section-head"><h2 class="section-title">Devices</h2><span class="sub">Dash.device · Dash.reading · Dash.signal · Dash.battery · Dash.pins · Dash.console, with made-up devices</span></div>
+    <div class="vstack">
+      <div class="grid" id="device-demo"></div>
+      <div class="grid">
+        <div class="panel"><div class="panel-head"><h3>Pins</h3><span class="read">press an output: it waits for the device</span></div><div id="pins-demo"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Console</h3><span class="read">try help, led on, temp</span></div><div id="console-demo"></div></div>
+      </div>
+    </div>
+  </section>
+
   <!-- charts -->
   <section class="section" id="charts">
     <h2 class="section-title">Charts</h2>
@@ -864,7 +876,7 @@
   }).selected);
 
   // the sidebar: every section by its class, with its panels
-  const CLASSES = [['Foundations', ['colours', 'numbers']], ['Components', ['controls', 'forms', 'labels', 'lists', 'tables', 'logs', 'charts', 'surfaces', 'panes', 'more', 'popups', 'feedback']]];
+  const CLASSES = [['Foundations', ['colours', 'numbers']], ['Components', ['controls', 'forms', 'labels', 'lists', 'tables', 'logs', 'devices', 'charts', 'surfaces', 'panes', 'more', 'popups', 'feedback']]];
   const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const side = Dash.nav('side', CLASSES.flatMap(([heading, ids]) => [{ heading }, ...ids.map((id) => {
     const section = $(id), label = section.querySelector('.section-title').textContent;
@@ -894,6 +906,24 @@
   let logged = 0;
   setInterval(() => { if (logged++ < 300) logDemo.add({ time: Date.now(), level: ['info', 'info', 'debug', 'warn'][logged % 4], source: `web-${(logged % 3) + 1}`, text: ['GET /api/servers 200', 'GET /api/events 200', 'cache miss', 'retrying'][logged % 4] }); }, 2500);
   Dash.json('json-demo', { name: 'web-1', up: true, load: 0.42, tags: ['frankfurt', 'blue'], owner: null, disk: { total: 512, used: 318 }, checks: Array.from({ length: 240 }, (_, i) => ({ at: i, ms: 20 + (i * 7) % 30 })) }, { open: 1, copy: true, label: 'Server' });
+  // devices, all made up: a sensor node that reports every 3 s, a gateway, and one not heard from for a while
+  const nodes = [
+    { id: 'gh-1', name: 'greenhouse-1', kind: 'sensor node', model: 'STM32 board', firmware: '2.3.1', lastSeen: Date.now(), signal: -61, battery: 76, uptime: 93784, soil: 31, air: 22.4 },
+    { id: 'gw-2', name: 'gateway-2', kind: 'Linux box', firmware: '6.1', ip: '192.0.2.40', lastSeen: Date.now() - 20e3, signal: -79, uptime: 1209600 },
+    { id: 'pump-3', name: 'pump-3', kind: 'controller', firmware: '1.0.4', lastSeen: Date.now() - 400e3, battery: 9 },
+  ];
+  const drawNodes = () => Dash.render('device-demo', nodes.map((d) => Dash.device(d, { readings: d.soil == null ? [] : [
+    { label: 'Soil', value: d.soil, unit: '%', digits: 0, warn: [25, null], at: d.lastSeen }, { label: 'Air', value: d.air, unit: '°C', warn: [5, 26], bad: [0, 32], min: 0, max: 40, at: d.lastSeen }] })).join(''));
+  drawNodes();
+  setInterval(() => { const n = nodes[0]; n.lastSeen = Date.now(); n.air = +(21 + Math.random() * 7).toFixed(1); n.soil = Math.round(24 + Math.random() * 10); n.signal = -58 - Math.round(Math.random() * 12); drawNodes(); }, 3000);
+  const slowDevice = (pin, value) => new Promise((ok, no) => setTimeout(() => (pin.name === 'GPIO4' && Math.random() < 0.5 ? no(new Error('Fan is locked')) : ok(value)), 500));
+  Dash.pins('pins-demo', { columns: 2, label: 'Header', onSet: slowDevice, pins: [
+    { name: '3V3', mode: 'power', label: '3.3 V' }, { name: '5V', mode: 'power', label: '5 V' }, { name: 'GPIO2', mode: 'out', label: 'Relay', value: 0 }, { name: 'GND', mode: 'ground' },
+    { name: 'GPIO3', mode: 'in', label: 'Door', value: 1 }, { name: 'GPIO14', mode: 'uart', label: 'TX' }, { name: 'GPIO4', mode: 'out', label: 'Fan', value: 1 }, { name: 'GPIO15', mode: 'uart', label: 'RX' },
+  ] });
+  const replies = { help: 'commands: help, led on, led off, temp', 'led on': 'LED is \u001b[32mon\u001b[0m', 'led off': 'LED is off', temp: 'temp: 21.4 C' };
+  const termDemo = Dash.console('console-demo', { height: 170, onSend: (text) => { const ask = text.trim(); setTimeout(() => termDemo.write(`${replies[ask] ?? '\u001b[31munknown command:\u001b[0m ' + ask}\r\n> `), 150); } });
+  termDemo.write('boot ok\r\nsensor ready\r\n> ');
   const week = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], clock = Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'));
   Dash.render('heat-demo', Dash.heatmap({ rows: week, cols: clock, every: 3, label: 'Requests by day and hour', values: week.map((_, d) => clock.map((_, h) => (d === 2 && h === 4 ? null : h < 6 ? 0 : Math.round((Math.sin(((h - 6) / 18) * Math.PI) * 120 + ((d * 37 + h * 11) % 23)) * (d > 4 ? 0.4 : 1))))) }));
   Dash.render('days-demo', Dash.days(Array.from({ length: 365 }, (_, i) => ({ t: Date.now() - i * 864e5, value: new Date(Date.now() - i * 864e5).getDay() % 6 ? (i * 13) % 9 : 0 })), { weeks: 52, label: 'Deploys', noun: 'deploy', tone: 'ok' }));

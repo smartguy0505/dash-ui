@@ -1,0 +1,109 @@
+    <section id="device-cards" data-nav="Device cards" data-terms="Dash.device Dash.deviceState Dash.deviceState.pill Dash.deviceState.text .device .device-head .device-name .device-sub .device-meta .device-readings .device-actions .device-state .device-ip iot fleet online offline late last seen uptime firmware">
+      <h2>Device cards</h2>
+      <p>For boards on a serial line, sensor nodes, gateways and small Linux boxes. None of these pieces talks to a device: the page brings the data (see <a href="#talking">Talking to devices</a>), and everything a device says is escaped.</p>
+      <p><code>Dash.device(d, { readings, actions, body, staleAfter, offlineAfter })</code> is a card from <code>{ id, name, kind, model, firmware, ip, lastSeen, state, signal, battery, charging, uptime }</code>. Each part shows only when it is given. <code>uptime</code> is in seconds; an IPv4 address is blurred until it is clicked.</p>
+      <example title="A small fleet">
+        <div class="grid" id="fleet"></div>
+        <script>
+          const t = Date.now();
+          const fleet = [
+            { id: 'gh-1', name: 'greenhouse-1', kind: 'sensor node', model: 'STM32 board', firmware: '2.3.1', lastSeen: t - 4e3, signal: -61, battery: 76, uptime: 93784 },
+            { id: 'gw-2', name: 'gateway-2', kind: 'Linux box', firmware: '6.1', ip: '192.0.2.40', lastSeen: t - 70e3, signal: -79, uptime: 1209600 },
+            { id: 'pump-3', name: 'pump-3', kind: 'controller', firmware: '1.0.4', lastSeen: t - 400e3, battery: 9 },
+            { id: 'cam-4', name: 'camera-4', kind: 'camera', state: 'updating', lastSeen: t - 2e3 },
+          ];
+          Dash.render('fleet', fleet.map((d) => Dash.device(d, {
+            readings: d.id === 'gh-1' ? [{ label: 'Soil', value: 31, unit: '%', digits: 0, warn: [25, null], at: d.lastSeen }, { label: 'Air', value: 27.2, unit: '°C', warn: [5, 26], at: d.lastSeen }] : [],
+            actions: d.id === 'gh-1' ? '<button type="button" class="btn sm" data-key="ping">Ping</button>' : '',
+          })).join(''));
+        </script>
+      </example>
+      <ul>
+        <li><b>State</b>: <code>Dash.deviceState(d)</code> is <code>online</code> when it was heard from within <code>staleAfter</code> (1 min), <code>late</code> within <code>offlineAfter</code> (5 min), then <code>offline</code>; <code>unknown</code> with no <code>lastSeen</code>. The card’s pill (<code>Dash.deviceState.pill(d)</code>, also for a table) changes by itself as time passes, within 15 s, with no redraw. A state of the device’s own (<code>state: 'updating'</code>, <code>'error'</code>, <code>'asleep'</code> or any word) wins and doesn’t change by itself.</li>
+        <li><b>Times</b> (<code>lastSeen</code>, a reading’s <code>at</code>) are ms, ISO text, or Unix seconds, as many devices send them: a number below 10<sup>11</sup> is taken as seconds.</li>
+        <li>An offline card’s readings are grey: what it said last, not now. <code>Dash.deviceState.text</code> has the words.</li>
+      </ul>
+    </section>
+
+    <section id="signal" data-nav="Signal and battery" data-terms="Dash.signal Dash.battery .signal .signal-bars .battery .battery-body .battery-level .battery-bolt rssi dbm wifi lte charge">
+      <h2>Signal and battery</h2>
+      <p><code>Dash.signal(v, { unit, scale, text })</code> is four bars. In dBm (the default) they begin at −55, −67, −80 and −90, as for Wi-Fi; <code>scale</code> sets others (LTE: <code>[-80, -90, -100, -110]</code>). <code>unit: '%'</code> takes a percentage. <code>Dash.battery(v, { charging, low, critical })</code> is warn at <code>low</code> (20) and bad at <code>critical</code> (10). Both say all of it to a screen reader, and show — when the value isn’t a number.</p>
+      <example>
+        <p class="row wrap" id="levels"></p>
+        <script>
+          Dash.render('levels', [-50, -64, -75, -86, -97, null].map((v) => Dash.signal(v, { text: true })).join(' ')
+            + ' ' + Dash.signal(72, { unit: '%', text: true }) + '<br>' + [100, 55, 18, 7, null].map((v) => Dash.battery(v)).join(' ') + ' ' + Dash.battery(40, { charging: true }));
+        </script>
+      </example>
+    </section>
+
+    <section id="reading" data-nav="Readings" data-terms="Dash.reading .reading .reading-flag .reading-scale .reading-mark .reading-age .reading-old sensor temperature humidity pressure threshold limit stale">
+      <h2>Readings</h2>
+      <p><code>Dash.reading(value, { label, unit, digits, warn, bad, min, max, at, staleAfter, note })</code> is a sensor’s value. <code>warn</code> and <code>bad</code> are the range it should stay in (<code>null</code>: no limit on that side): outside <code>warn</code> it is warn, outside <code>bad</code> it is bad, and it says High, Low, Too high or Too low as well as the colour. <code>min</code> and <code>max</code> draw a scale with the value marked and the <code>warn</code> range on it.</p>
+      <example title="Readings, one of them old">
+        <div class="grid" id="readings"></div>
+        <script>
+          const r = (v, o) => `<div class="card">${Dash.reading(v, o)}</div>`, temp = { unit: '°C', warn: [18, 26], bad: [10, 32], min: 0, max: 40 };
+          Dash.render('readings', r(21.4, { label: 'Living room', ...temp, at: Date.now() - 5e3 }) + r(27.9, { label: 'Attic', ...temp, at: Date.now() - 9e3 })
+            + r(48, { label: 'Humidity', unit: '%', digits: 0, warn: [null, 60], min: 0, max: 100, at: Date.now() - 20e3 }) + r(1013.2, { label: 'Pressure', unit: 'hPa', at: Date.now() - 600e3 }));
+        </script>
+      </example>
+      <p><code>at</code> is when it was read: its age shows, and once it is older than <code>staleAfter</code> (2 min) it says “old”, by itself as time passes. A value that isn’t a number shows as —.</p>
+    </section>
+
+    <section id="pins" data-nav="Pins" data-terms="Dash.pins .pins .pin .pin-cell .pin-n .pin-dot .pin-name .pin-label .pin-mode .pin-value .pin-note gpio header port relay led pwm analog input output">
+      <h2>Pins</h2>
+      <p><code>Dash.pins(el, { pins, columns, onSet, timeout })</code> shows a board’s pins: <code>{ name, label, mode, value }</code>, where <code>mode</code> is <code>'in'</code> or <code>'out'</code> (0 or 1, also <code>true</code>/<code>false</code> and <code>'high'</code>/<code>'low'</code>), <code>'pwm'</code> (0–1), <code>'analog'</code> (a number, with <code>unit</code> and <code>digits</code>), <code>'power'</code>, <code>'ground'</code>, or any word. <code>columns: 2</code> lays them out as a header, numbered as on the board.</p>
+      <example title="A header and a port; the outputs can be pressed">
+        <div class="vstack"><div id="header-pins"></div><div id="port-pins"></div></div>
+        <script>
+          // the device, made up: it takes 400 ms, and says no to the fan now and then
+          const device = (pin, value) => new Promise((ok, no) => setTimeout(() => (pin.name === 'GPIO4' && Math.random() < 0.5 ? no(new Error('Fan is locked')) : ok(value)), 400));
+          Dash.pins('header-pins', { columns: 2, label: 'Header', onSet: device, pins: [
+            { name: '3V3', mode: 'power', label: '3.3 V' }, { name: '5V', mode: 'power', label: '5 V' },
+            { name: 'GPIO2', mode: 'out', label: 'Relay', value: 0 }, { name: '5V', id: '5v-2', mode: 'power', label: '5 V' },
+            { name: 'GPIO3', mode: 'in', label: 'Door', value: 1 }, { name: 'GND', mode: 'ground' },
+            { name: 'GPIO4', mode: 'out', label: 'Fan', value: 1 }, { name: 'GPIO14', mode: 'uart', label: 'TX' },
+          ] });
+          const port = Dash.pins('port-pins', { label: 'Port A', onSet: device, pins: [
+            { name: 'PA0', mode: 'analog', label: 'Light', value: 2.51, unit: 'V' }, { name: 'PA1', mode: 'pwm', label: 'Dimmer', value: 0.42 },
+            { name: 'PA5', mode: 'out', label: 'LED', value: 1 }, { name: 'PA6', mode: 'in', label: 'Button', value: 0 },
+          ] });
+          setInterval(() => port.update(port.pins.map((p) => (p.name === 'PA0' ? { ...p, value: 2 + Math.random() } : p))), 2000);
+        </script>
+      </example>
+      <p>An output is a button when there is <code>onSet</code>. Pressing it calls <code>onSet(pin, value)</code> with the other value, and the pin shows that it waits; it shows only what the device confirms: what <code>onSet</code> gives back (the value it took; nothing, or an object such as a server’s whole answer, for “as asked”), or new data through <code>.update(pins)</code>. A refusal, or no answer within <code>timeout</code> (10 s), marks the pin Failed and keeps its value. A second press while it waits does nothing. <code>.pins</code> and <code>.waiting</code> say where things are.</p>
+    </section>
+
+    <section id="console" data-nav="Console" data-terms="Dash.console .console .console-log .console-send .console-note serial uart terminal shell prompt history">
+      <h2>Console</h2>
+      <p><code>Dash.console(el, { onSend, eol, echo, idle, maxLine, height })</code> is a <a href="logs.html#log">log</a> with a line to send. <code>.write(chunk)</code> takes what comes from the device, as text or bytes:</p>
+      <example title="A board that answers">
+        <div id="board-console"></div>
+        <script>
+          const answers = { help: 'commands: help, led on, led off, temp', 'led on': 'LED is \u001b[32mon\u001b[0m', 'led off': 'LED is off', temp: 'temp: 21.4 C' };
+          const term = Dash.console('board-console', { height: 180, onSend: (text) => {
+            const ask = text.trim();
+            setTimeout(() => term.write(`${answers[ask] ?? '\u001b[31munknown command:\u001b[0m ' + ask}\r\n> `), 150); // the board, made up
+          } });
+          term.write('boot ok\r\nsensor ready\r\n> ');
+        </script>
+      </example>
+      <ul>
+        <li><b>Lines</b>: one shows when it ends (<code>\n</code>, <code>\r\n</code> or <code>\r</code>, also cut across two writes); one that hasn’t ended shows after <code>idle</code> (300 ms) of quiet, as a prompt does; one longer than <code>maxLine</code> (4096) goes on in the next. Bytes are UTF-8, and may be cut anywhere, even inside a character; one that can’t be read shows as �.</li>
+        <li><b>Safe</b>: control characters are left out, and so is a window’s title; a line that only moves the cursor (as a shell sends before it draws its prompt again) is no line. Colours show as in a log, and markup is text.</li>
+        <li><b>Sending</b>: Enter calls <code>onSend(text + eol)</code> (<code>eol</code>: <code>'\n'</code>) and shows the line as “&gt; text” (<code>echo: false</code>: not). ↑ and ↓ bring back what was sent. When <code>onSend</code> fails, the console says so. <code>.ready(false, 'Not connected')</code> holds sending, with that note, until <code>.ready()</code>; the box can still be typed in.</li>
+        <li>The rest is the log’s: <code>.log</code>, <code>.add(lines)</code>, <code>.clear()</code>.</li>
+      </ul>
+    </section>
+
+    <section id="talking" data-nav="Talking to devices" data-terms="http https mixed content cors poll websocket web serial bluetooth">
+      <h2>Talking to devices</h2>
+      <p>The page brings the data; the kit draws it. Some things to know first:</p>
+      <ul>
+        <li><b>A Linux box</b> (or a board with a web server) can answer <code>GET /status</code> with JSON: <code>Dash.poll(() =&gt; Dash.api('/status').then(draw), 5000, { live: 'live' })</code>, or push it over a WebSocket with <a href="helpers.html#fetching"><code>Dash.socket</code></a>.</li>
+        <li><b>Served from elsewhere</b>: a page on <code>https://</code> can’t fetch <code>http://</code> or open <code>ws://</code> on a device (the browser blocks mixed content). Serve the page from the device, put both behind the same https, or use https on the device. A page on another origin can read the answer only if the device sends CORS headers (<code>Access-Control-Allow-Origin</code>).</li>
+        <li><b>A board on USB</b> (an STM32, or any board with a serial port) has no web server: the browser reaches it through Web Serial, in Chromium-based browsers only, on https or localhost, and only after a click.</li>
+        <li>What a device sends is data from outside: the builders escape it, but a page that builds HTML of its own from it has to escape it too (<code>Dash.esc</code>).</li>
+      </ul>
+    </section>

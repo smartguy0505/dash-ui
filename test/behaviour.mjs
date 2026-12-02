@@ -924,7 +924,8 @@ const SIZED = () => {
   // the same markup and the same measurements on both pages
   window.sample = () => Dash.bar(0.425, 'ok') + Dash.meter(0.3) + Dash.split([{ value: 3, tone: 'ok' }, { value: 1, tone: 'bad' }])
     + Dash.bars([{ label: 'a', value: 3 }, { label: 'b', value: 1 }, { label: 'c', parts: [{ value: 2, tone: 'ok' }, { value: 1.5, tone: 'warn' }] }], { height: 120, ticks: 2 })
-    + Dash.spark([1, 3, 2, 5]) + Dash.progress(0.4);
+    + Dash.spark([1, 3, 2, 5]) + Dash.progress(0.4)
+    + Dash.battery(64) + Dash.reading(27.9, { warn: [18, 26], min: 0, max: 40 }); // (1.19)
   window.sizedBox = (id) => { const b = document.createElement('div'); b.id = id; b.style.width = '600px'; document.querySelector('main').append(b); return b; };
   window.measure = (box) => {
     const r = (e) => e.getBoundingClientRect(), q = (s) => box.querySelector(s), d = (x) => Math.round(x * 10) / 10;
@@ -932,7 +933,9 @@ const SIZED = () => {
     return { bar: d(r(q('.bar > i')).width), meter: d(r(q('.meter > i')).width), split: [...box.querySelectorAll('.split > i')].map((i) => d(r(i).width)),
       plot: d(P.height), cols: [...box.querySelectorAll('.chart-col > i')].map((i) => d(r(i).height)), grid: [...box.querySelectorAll('.chart-grid')].map((g) => d(r(g).top - P.top)),
       parts: [...box.querySelectorAll('.chart-col u')].map((u) => d(r(u).height)), dot: [d(D.left - W.left), d(D.top - W.top), d(D.width), d(D.height)],
-      progress: d(r(q('.progress > i')).width) };
+      progress: d(r(q('.progress > i')).width),
+      battery: d(r(q('.battery-level')).width), mark: d(r(q('.reading-mark')).left - r(q('.reading-scale')).left),
+      band: ['left', 'width'].map((k) => d(parseFloat(getComputedStyle(q('.reading-scale'), '::before')[k]))) };
   };
 };
 let reference;
@@ -3250,7 +3253,7 @@ let reference;
   await tab.goto(url.replace('test/behaviour.html', 'docs/components.html'), { waitUntil: 'load' });
   const cards = () => tab.evaluate(() => [[...document.querySelectorAll('.docs-class')].filter((x) => !x.hidden).map((x) => x.id).join(), [...document.querySelectorAll('.docs-class .card')].filter((x) => x.checkVisibility()).length, document.getElementById('docs-found').textContent, [...document.querySelectorAll('#docs-nav [aria-current="page"]')].map((x) => x.textContent).join()].join(' / '));
   const all = await cards();
-  check('1.14 docs: all components, by their class', /^layout,buttons,forms,fields,labels,lists,tables,logs,charts,surfaces,navigation,overlays,feedback,privacy \/ (\d+) \/ \1 components \/ All components$/.test(all), all);
+  check('1.14 docs: all components, by their class', /^layout,buttons,forms,fields,labels,lists,tables,logs,charts,surfaces,navigation,overlays,feedback,devices,privacy \/ (\d+) \/ \1 components \/ All components$/.test(all), all);
   await tab.fill('#docs-find', 'Dash.tree');
   await tab.waitForTimeout(250);
   const trees = await cards();
@@ -5315,6 +5318,224 @@ let reference;
     out.push(asked.join() || 'no question');
     return is(out, ['name (note)', true, 'clean', 'clean', '', 'no question']);
   });
+}
+
+// ---- 1.19 devices (test/devices.html): bars and levels read off the screen, real clicks and keys, time moved on with the page's clock
+{
+  const test = async (name, fn, { clock = false, width = 1100 } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', reducedMotion: 'reduce', deviceScaleFactor: 2 });
+    const tab = await ctx.newPage();
+    tab.setDefaultTimeout(5000);
+    tab.on('pageerror', (e) => errors.push(e.message));
+    if (clock) await tab.clock.install({ time: Date.now() });
+    await tab.goto(url.replace('behaviour.html', 'devices.html'), { waitUntil: 'load' });
+    let t;
+    try {
+      const [ok, detail] = await Promise.race([fn(tab), new Promise((_, no) => { t = setTimeout(() => no(new Error('it takes too long')), 30000); })]);
+      check('1.19 devices: ' + name, ok, detail);
+    } catch (e) { check('1.19 devices: ' + name, false, 'threw ' + String(e && e.message).split('\n')[0]); }
+    clearTimeout(t);
+    await ctx.close();
+  };
+  const is = (got, want) => [JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)];
+  // the colours of a picture of q, as rows of [r, g, b], in CSS pixels' halves (the picture is at scale 2)
+  const pixels = (tab, q, i = 0) => tab.locator(q).nth(i).screenshot().then((png) => tab.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + b64;
+    await img.decode();
+    const g = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d');
+    g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, img.width, img.height).data;
+    return Array.from({ length: img.height }, (_, y) => Array.from({ length: img.width }, (_, x) => [d[(y * img.width + x) * 4], d[(y * img.width + x) * 4 + 1], d[(y * img.width + x) * 4 + 2]]));
+  }, png.toString('base64')));
+  const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) > 60;
+  const text = (tab, q) => tab.locator(q).innerText();
+  const voice = (tab) => tab.evaluate(() => [...document.querySelectorAll('[data-dash-voice]')].map((v) => v.textContent).join(' | '));
+  const logged = (tab) => tab.evaluate(() => log.splice(0).join(' | '));
+
+  await test('signal: as many bars lit as the strength says, in Wi-Fi dBm, percent and a scale of the page’s own', async (tab) => {
+    const lit = [];
+    const n = await tab.locator('#signals .signal-bars').count();
+    const off = (await pixels(tab, '#signals .signal-bars', 5))[27][4]; // a bar of "unknown", near its foot
+    for (let i = 0; i < n; i++) {
+      const p = await pixels(tab, '#signals .signal-bars', i);
+      lit.push([4, 16, 28, 40].filter((x) => far(p[p.length - 2][x], off)).length); // each bar's foot: lit or not
+    }
+    return is(lit, [4, 3, 2, 1, 0, 0, 4, 2]);
+  });
+
+  await test('battery: the level filled as far as the charge, in light and dark', async (tab) => {
+    const out = [];
+    for (const scheme of ['light', 'dark']) {
+      await tab.emulateMedia({ colorScheme: scheme });
+      await tab.waitForTimeout(100);
+      for (let i = 0; i < 4; i++) {
+        const p = await pixels(tab, '#batteries .battery-body', i), row = p[Math.floor(p.length / 2)];
+        const inside = row.slice(6, row.length - 6), fill = inside[1], empty = row[Math.floor(row.length / 2) + 15] ?? inside[inside.length - 2];
+        const filled = inside.filter((c) => !far(c, fill)).length;
+        out.push(Math.round(filled / inside.length * 100 / 5) * 5);
+      }
+    }
+    return [out.every((v, i) => Math.abs(v - [100, 55, 18, 7][i % 4]) <= 8), out.join()];
+  });
+
+  await test('reading: High and Low as words, the mark where the value is on its scale, the range it should stay in, and old once it is', async (tab) => {
+    const words = await tab.$$eval('#readings .reading', (rs) => rs.map((r) => (r.querySelector('.reading-flag') || { textContent: '' }).textContent));
+    const p = await pixels(tab, '#readings .reading-scale', 1), row = p[Math.floor(p.length / 2)];
+    const track = row[2], marks = row.map((c, x) => [x, c]).filter(([, c]) => far(c, track) && Math.max(...c) - Math.min(...c) > 80 && c[0] > c[2]).map(([x]) => x); // the warn colour
+    const mark = (marks[0] + marks[marks.length - 1]) / 2; // its middle
+    const band = row.map((c, x) => [x, c]).filter(([, c]) => c[1] > c[0] + 8 && c[1] > c[2] + 8).map(([x]) => x); // green
+    const at = (x) => Math.round(x / row.length * 100);
+    const old = async () => (await text(tab, '#readings .reading >> nth=5')).includes('old');
+    return is([words.join(), at(mark), at(band[0]), at(band[band.length - 1])], [',High,Too high,Low,,,', 70, 45, 65]); // 27.9 of 0–40; 18–26
+  });
+
+  await test('reading and device: a reading grows old, and a device not heard from turns late, then offline, as time passes', async (tab) => {
+    const card = (k) => tab.evaluate((k) => { const c = document.querySelector(`.device[data-key="${k}"]`); return `${c.dataset.state}:${c.querySelector('.device-state').innerText.trim()}:${getComputedStyle(c.querySelector('.device-state')).color === getComputedStyle(document.documentElement).getPropertyValue('--bad').trim() ? 'bad' : ''}`; }, k);
+    const old = () => tab.locator('#readings .reading').nth(5).innerText().then((t) => t.includes('old'));
+    const out = [await old(), await card('n1'), await card('n4')];
+    await tab.clock.fastForward(16e3);
+    out.push(await old());
+    await tab.clock.fastForward(50e3);
+    out.push(await card('n1'));
+    await tab.clock.fastForward(250e3);
+    out.push(await card('n1'), await card('n4'), await tab.locator('.device[data-key="n1"] .device-meta').innerText().then((t) => /seen \d+ min ago/.test(t)));
+    return is(out, [false, 'online:Online:', 'updating:Updating:', true, 'late:Late:', 'offline:Offline:', 'updating:Updating:', true]);
+  }, { clock: true });
+
+  await test('pins: outputs are buttons; a press waits for the device and then shows what it confirmed; a second press meanwhile does nothing', async (tab) => {
+    const out = [await tab.locator('#header button.pin').count(), await tab.locator('#port button.pin').count()];
+    const pin = (k) => tab.locator(`.pin[data-key="${k}"]`);
+    const look = (k) => pin(k).evaluate((b) => `${b.querySelector('.pin-value').textContent}${b.querySelector('.pin-note') ? ' ' + b.querySelector('.pin-note').textContent : ''}${b.getAttribute('aria-busy') ? ' busy' : ''}${b.hasAttribute('data-high') ? ' lit' : ''}`);
+    await pin('GPIO2').click();
+    await tab.waitForTimeout(50);
+    out.push(await look('GPIO2'), await logged(tab));
+    await pin('GPIO2').click();
+    await tab.waitForTimeout(50);
+    out.push(await logged(tab) || 'nothing asked');
+    await tab.evaluate(() => hold.shift().ok());
+    await tab.waitForTimeout(80);
+    out.push(await look('GPIO2'), await pin('GPIO2').getAttribute('aria-pressed'), await voice(tab));
+    return is(out, [2, 2, 'Low → High… busy', 'set GPIO2 1', 'nothing asked', 'High lit', 'true', 'GPIO2: high']);
+  });
+
+  await test('pins: a refusal and no answer mark the pin failed and keep its value; an answer of its own is what shows; new data while it waits', async (tab) => {
+    const pin = (k) => tab.locator(`.pin[data-key="${k}"]`);
+    const look = (k) => pin(k).evaluate((b) => `${b.querySelector('.pin-value').textContent}${b.querySelector('.pin-note') ? ' ' + b.querySelector('.pin-note').textContent : ''}${b.hasAttribute('data-failed') ? ' failed' : ''}${b.getAttribute('aria-busy') ? ' busy' : ''}`);
+    await pin('GPIO4').click();
+    await tab.evaluate(() => hold.shift().no(new Error('Busy')));
+    await tab.waitForTimeout(80);
+    const out = [await look('GPIO4'), await voice(tab)];
+    await pin('PA7').click();
+    await tab.evaluate(() => hold.shift().ok(0));
+    await tab.waitForTimeout(80);
+    out.push(await look('PA7'));
+    await pin('PA5').click();
+    await tab.waitForTimeout(3300); // its timeout (3 s) passes
+    out.push(await look('PA5'), await pin('PA5').getAttribute('aria-label'));
+    await pin('GPIO2').click(); // low → high, and the device says meanwhile that it is high
+    await tab.evaluate(() => header.update(header.pins.map((p) => (p.name === 'GPIO2' ? { ...p, value: 1 } : p))));
+    await tab.waitForTimeout(50);
+    out.push(await look('GPIO2'));
+    await tab.evaluate(() => hold.pop().ok());
+    await tab.waitForTimeout(50);
+    out.push(await look('GPIO2'), await tab.evaluate(() => header.waiting.length));
+    await pin('PA7').click(); // low → high, and the answer is a server's whole reply
+    await tab.evaluate(() => hold.pop().ok({ ok: true, at: 1 })); // (PA5's, which timed out, is still first)
+    await tab.waitForTimeout(50);
+    out.push(await look('PA7'), await logged(tab));
+    return is(out, ['High Failed failed', 'GPIO4: couldn’t set it (Busy)', 'Low', 'High Failed failed', 'PA5, LED, output: high, failed: No answer', 'High → High… busy', 'High', 0, 'High', 'set GPIO4 0 | set PA7 1 | set PA5 0 | set GPIO2 1 | set PA7 1']);
+  });
+
+  await test('pins: by keyboard; the focus stays on the pin through its redraws, and inputs and power can’t be pressed', async (tab) => {
+    await tab.locator('.pin[data-key="GPIO4"]').focus();
+    await tab.keyboard.press('Space');
+    await tab.waitForTimeout(50);
+    const out = [await logged(tab), await tab.evaluate(() => document.activeElement.dataset.key)];
+    await tab.evaluate(() => hold.shift().ok());
+    await tab.waitForTimeout(50);
+    out.push(await tab.evaluate(() => document.activeElement.dataset.key), await tab.locator('.pin[data-key="GPIO4"] .pin-value').innerText());
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(50);
+    out.push(await logged(tab));
+    await tab.locator('.pin[data-key="GPIO3"]').click();
+    await tab.locator('.pin[data-key="3V3"]').click();
+    out.push(await logged(tab) || 'nothing asked', await tab.locator('.pin[data-key="GPIO3"]').evaluate((e) => e.tagName));
+    return is(out, ['set GPIO4 0', 'GPIO4', 'GPIO4', 'Low', 'set GPIO4 1', 'nothing asked', 'LI']);
+  });
+
+  await test('console: a line shows at its end, a prompt after a quiet moment, \\r\\n cut in two is one end, and bytes cut inside a character', async (tab) => {
+    const lines = () => tab.evaluate(() => term.log.lines.map((l) => l.text));
+    const out = [await tab.evaluate(() => { term.write('one\r'); term.write('\ntwo\nprom'); return term.log.lines.map((l) => l.text).join('/'); })];
+    await tab.waitForTimeout(450);
+    out.push((await lines()).join('/'));
+    await tab.evaluate(() => { term.write(new Uint8Array([0x6d, 0x3a, 0xe2, 0x82])); term.write(new Uint8Array([0xac, 0x0a, 0xff, 0x0a])); });
+    out.push((await lines()).slice(3).join('/'));
+    await tab.waitForTimeout(80);
+    out.push(await tab.locator('#term .log-line').evaluateAll((ls) => ls.map((l) => l.querySelector('.log-text').textContent).join('/')));
+    return is(out, ['one/two', 'one/two/prom', 'm:€/\ufffd', 'one/two/prom/m:€/\ufffd']);
+  });
+
+  await test('console: control characters are left out, colours stay safe, a long line goes on in the next, markup is text', async (tab) => {
+    await tab.evaluate(() => { term.write('a\x00b\x07c\x7fd\tz\n\x1b[31mred\x1b[0m <img src=x onerror="log.push(1)">\n' + 'x'.repeat(5000) + '\n'); });
+    await tab.waitForTimeout(80);
+    const got = await tab.evaluate(() => term.log.lines.map((l) => (l.text.length > 100 ? l.text.length : l.text)));
+    const red = await tab.locator('#term .log-line').nth(1).locator('span.tone').evaluate((s) => [s.className, s.textContent]);
+    return is([got, red, await tab.locator('#term img').count(), await logged(tab)], [['abcd\tz', '\x1b[31mred\x1b[0m <img src=x onerror="log.push(1)">', 4096, 904], ['tone bad', 'red'], 0, '']);
+  });
+
+  await test('console: what a shell sends to draw its prompt again leaves no empty line, and a window title no junk; an empty line stays', async (tab) => {
+    await tab.evaluate(() => { term.write('\x1b[2K\rsh> \x1b[K'); term.write('ls\r\n\x1b[1;34mbin\x1b[0m  \x1b[?25lup\x1b[?25h\x1b]0;my ti'); term.write('tle\x07 \x1b]2;two\x1b\\done\n\n\x1b[0m\n'); });
+    await tab.waitForTimeout(80);
+    return is(await tab.locator('#term .log-line .log-text').evaluateAll((ls) => ls.map((l) => l.textContent)), ['sh> ls', 'bin  up done', '']);
+  });
+
+  await test('console: Enter sends the line with its end and shows it; ↑ and ↓ bring back what was sent; a failed send says so; held, nothing goes', async (tab) => {
+    await tab.locator('#term .console-send input').click();
+    await tab.keyboard.type('help');
+    await tab.keyboard.press('Enter');
+    await tab.keyboard.type('led on');
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(80);
+    const out = [await logged(tab), await tab.locator('#term .log-line').evaluateAll((ls) => ls.map((l) => l.innerText.replace(/^\d\d:\d\d:\d\d\s*/, '').replace(/\s+/g, ' ')).join('/'))];
+    await tab.keyboard.type('dra');
+    await tab.keyboard.press('ArrowUp');
+    out.push(await tab.inputValue('#term .console-send input'));
+    await tab.keyboard.press('ArrowUp');
+    await tab.keyboard.press('ArrowUp');
+    out.push(await tab.inputValue('#term .console-send input'));
+    await tab.keyboard.press('ArrowDown');
+    await tab.keyboard.press('ArrowDown');
+    out.push(await tab.inputValue('#term .console-send input'));
+    await tab.evaluate(() => { window.refuse = 'port closed'; });
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(80);
+    out.push(await tab.locator('#term .log-line').last().innerText().then((t) => t.replace(/^\d\d:\d\d:\d\d\s*/, '').replace(/\s+/g, ' ')));
+    await tab.evaluate(() => { window.refuse = null; term.ready(false, 'Not connected'); });
+    await tab.keyboard.type('x');
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(50);
+    await tab.evaluate(() => term.el.querySelector('form').requestSubmit()); // the page's own submit, which a disabled button doesn't stop
+    await tab.waitForTimeout(50);
+    out.push((await logged(tab)).split(' | ').length, await tab.locator('#term button[type="submit"]').isDisabled(), await tab.locator('#term .console-note').innerText(), await tab.inputValue('#term .console-send input'));
+    await tab.evaluate(() => term.ready());
+    await tab.keyboard.press('Enter');
+    await tab.waitForTimeout(50);
+    out.push(await logged(tab), await tab.locator('#term .console-note').isVisible());
+    return is(out, ['send "help\\n" | send "led on\\n"', '> help/> led on', 'led on', 'help', 'dra', 'error Couldn’t send: port closed', 1, true, 'Not connected', 'x', 'send "x\\n"', false]);
+  });
+
+  await test('pins as a header: numbered as on the board, odd on the left with numbers and dots toward the middle; a row of a port is not numbered', async (tab) => {
+    const cells = await tab.locator('#header .pin').evaluateAll((ps) => ps.map((p) => { const r = (q) => p.querySelector(q).getBoundingClientRect(); return { n: p.querySelector('.pin-n').textContent, mid: (r('.pin-n').left + r('.pin-n').right) / 2, name: r('.pin-name').left, dot: r('.pin-dot').left, x: p.getBoundingClientRect().left }; }));
+    const left = cells.filter((c, i) => i % 2 === 0), right = cells.filter((c, i) => i % 2);
+    const ok = cells.map((c) => c.n).join() === '1,2,3,4,5,6,7,8,9,10' && left.every((c) => c.mid > c.dot && c.dot > c.name) && right.every((c) => c.mid < c.dot && c.dot < c.name) && right[0].x > left[0].x;
+    return [ok && (await tab.locator('#port .pin-n').count()) === 0, JSON.stringify(cells.slice(0, 2))];
+  });
+
+  await test('devices at 390 px: cards, pins and the console fit; nothing scrolls sideways', async (tab) => {
+    const r = await tab.evaluate(() => [document.documentElement.scrollWidth, ...[...document.querySelectorAll('.device, .pin, .console-send')].map((e) => Math.round(e.getBoundingClientRect().right))]);
+    return [r[0] === 390 && r.slice(1).every((x) => x <= 390), r.join()];
+  }, { width: 390 });
 }
 
 await browser.close();

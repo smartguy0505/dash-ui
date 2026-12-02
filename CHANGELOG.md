@@ -2,6 +2,18 @@
 
 Dashboards keep a copy of `dash.css` and `dash.js`; the first line of each file says which version it is. Versions only add things: a page that worked with an older copy works the same with a newer one.
 
+## 1.19.0 (2026-12-02)
+
+For devices: boards on a serial line, sensor nodes, gateways and small Linux boxes. None of it talks to a device; the page brings the data. Checked in a browser against made-up devices only: **not tried on a real device yet**.
+
+- `Dash.device(d)`: a device's card, from `{ name, kind, model, firmware, ip, lastSeen, state, signal, battery, uptime }`, with readings and actions of its own.
+- `Dash.deviceState(d)`: online, late or offline from when it was last heard from, or a state of its own; `.pill(d)` shows it and changes by itself as time passes. Times may be Unix seconds, as many devices send them.
+- `Dash.signal(v)` (bars from dBm or %) and `Dash.battery(v)` (a level, low and critical, charging).
+- `Dash.reading(v, { warn, bad, min, max, at })`: a sensor's value, High or Low in words outside its range, a scale with the range on it, and "old" once it is.
+- `Dash.pins(el, { pins, onSet })`: a board's pins, as a header or a port. An output is a button that waits for the device and shows only what it confirms; a refusal or no answer marks it Failed.
+- `Dash.console(el, { onSend })`: a serial-style console. Text or bytes in, cut into lines where they end (also across writes, and inside a character); a prompt shows after a quiet moment; control characters, a window’s title, and lines that only move the cursor (as a shell sends before it draws its prompt again) leave nothing behind. Enter sends the line with its end, ↑ and ↓ bring back what was sent.
+- `examples/devices.html`, the docs' Devices page, and a Devices section in the gallery.
+
 ## 1.18.2 (2026-11-26)
 
 - `Dash.unsaved.leave()` called again while its question is open (a double click on a link) opened a second question. Now it gets the same answer, and the forms it names are discarded with the others.

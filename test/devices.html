@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devices</title>
+<link rel="stylesheet" href="../dash.css">
+<script src="../dash.js"></script>
+</head>
+<body>
+<header class="topbar"><div class="brand"><span class="mark">D</span><h1>Devices</h1></div></header>
+<main class="page">
+  <section class="panel" aria-labelledby="h-small"><h2 id="h-small">Signal and battery</h2>
+    <p id="signals"></p>
+    <p id="batteries"></p>
+  </section>
+  <section class="panel" aria-labelledby="h-readings"><h2 id="h-readings">Readings</h2><div class="grid" id="readings"></div></section>
+  <div class="grid" id="fleet"></div>
+  <section class="panel" aria-labelledby="h-header"><h2 id="h-header">Header</h2><div id="header"></div></section>
+  <section class="panel" aria-labelledby="h-port"><h2 id="h-port">Port A</h2><div id="port"></div></section>
+  <section class="panel" aria-labelledby="h-term"><h2 id="h-term">Console</h2><div id="term"></div></section>
+</main>
+<script>
+  const now = Date.now();
+  window.log = [];
+  Dash.render('signals', [-50, -60, -70, -85, -95, null].map((v) => Dash.signal(v, { text: true })).join(' ') + ' ' + Dash.signal(80, { unit: '%', text: true }) + ' ' + Dash.signal(-95, { scale: [-80, -90, -100, -110], text: true }));
+  Dash.render('batteries', [100, 55, 18, 7, null].map((v) => Dash.battery(v)).join(' ') + ' ' + Dash.battery(40, { charging: true }));
+  Dash.render('readings', [
+    Dash.reading(21.4, { label: 'Temperature', unit: '°C', warn: [18, 26], bad: [10, 32], min: 0, max: 40, at: now - 5e3 }),
+    Dash.reading(27.9, { label: 'Hot', unit: '°C', warn: [18, 26], bad: [10, 32], min: 0, max: 40, at: now - 5e3 }),
+    Dash.reading(34, { label: 'Too hot', unit: '°C', warn: [18, 26], bad: [10, 32], min: 0, max: 40, at: now - 5e3 }),
+    Dash.reading(15, { label: 'Cool', unit: '°C', warn: [18, 26], bad: [10, 32], at: now - 5e3 }),
+    Dash.reading('nan', { label: 'Broken', unit: 'hPa' }),
+    Dash.reading(48, { label: 'Humidity', unit: '%', digits: 0, warn: [null, 60], min: 0, max: 100, at: now - 110e3, note: 'kitchen' }),
+    Dash.reading(1013.2, { label: 'Old', unit: 'hPa', at: now - 600e3 }),
+  ].map((r) => `<div class="card">${r}</div>`).join(''));
+  window.fleet = [
+    { id: 'n1', name: 'greenhouse-1', kind: 'sensor node', model: 'STM32L4', firmware: '2.3.1', lastSeen: now - 4e3, signal: -61, battery: 76, uptime: 93784 },
+    { id: 'n2', name: 'gate-<b>2</b>', kind: 'gateway', model: 'small Linux board', firmware: '6.1', ip: '192.0.2.40', lastSeen: now - 50e3, signal: -79, uptime: 1209600 },
+    { id: 'n3', name: 'pump-3', kind: 'controller', firmware: '1.0.4', lastSeen: now - 400e3, battery: 9 },
+    { id: 'n4', name: 'cam-4', kind: 'camera', state: 'updating', lastSeen: now - 2e3 },
+  ];
+  window.drawFleet = () => Dash.render('fleet', fleet.map((d) => Dash.device(d, {
+    readings: d.id === 'n1' ? [{ label: 'Soil', value: 31, unit: '%', digits: 0, warn: [25, null], at: d.lastSeen }, { label: 'Air', value: 27.2, unit: '°C', warn: [5, 26], at: d.lastSeen }] : [],
+    actions: d.id === 'n1' ? '<button type="button" class="btn sm" data-key="ping-n1">Ping</button>' : '',
+  })).join(''));
+  drawFleet();
+  window.hold = [];
+  const asked = (pin, value) => new Promise((ok, no) => { hold.push({ pin: pin.name, value, ok, no }); log.push(`set ${pin.name} ${value}`); });
+  window.header = Dash.pins('header', { columns: 2, label: 'Header pins', onSet: asked, timeout: 3000, pins: [
+    { name: '3V3', mode: 'power', label: '3.3 V' }, { name: '5V', mode: 'power', label: '5 V' },
+    { name: 'GPIO2', mode: 'out', label: 'Relay', value: 0 }, { name: '5V', id: '5v-b', mode: 'power', label: '5 V' },
+    { name: 'GPIO3', mode: 'in', label: 'Door', value: 1 }, { name: 'GND', mode: 'ground' },
+    { name: 'GPIO4', mode: 'out', label: 'Fan', value: 1 }, { name: 'GPIO14', mode: 'uart', label: 'TX' },
+    { name: 'GND', id: 'gnd-b', mode: 'ground' }, { name: 'GPIO15', mode: 'uart', label: 'RX' },
+  ] });
+  window.port = Dash.pins('port', { label: 'Port A', onSet: asked, timeout: 3000, pins: [
+    { name: 'PA0', mode: 'analog', label: 'Light', value: 2.512, unit: 'V' }, { name: 'PA1', mode: 'pwm', label: 'Dimmer', value: 0.42 },
+    { name: 'PA5', mode: 'out', label: 'LED', value: 'high' }, { name: 'PA6', mode: 'in', value: false }, { name: 'PA7', mode: 'output', value: null },
+  ] });
+  window.term = Dash.console('term', { height: 200, onSend: (text) => { log.push('send ' + JSON.stringify(text)); if (window.refuse) return Promise.reject(new Error(window.refuse)); } });
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-/* dash-ui 1.18.2 helpers: formatting, small HTML builders, charts, toasts, fetch and polling for the dashboards.
+/* dash-ui 1.19.0 helpers: formatting, small HTML builders, charts, toasts, fetch and polling for the dashboards.
    A plain script with no dependencies: a script tag for dash.js in <head> gives window.Dash, and puts the
    saved light/dark choice on the page before it paints. In Node, require('./dash.js') returns the same object
    (the parts that need a page are skipped). MIT licence, (c) 2026 Smart Guy, https://github.com/smartguy0505/dash-ui
@@ -8,7 +8,7 @@
 (function (root) {
   'use strict';
   const hasDom = typeof document !== 'undefined';
-  const Dash = { version: '1.18.2', config: { loginUrl: null, themeKey: 'dash.theme', sideKey: 'dash.side', privacyKey: 'dash.private', csp: false } };
+  const Dash = { version: '1.19.0', config: { loginUrl: null, themeKey: 'dash.theme', sideKey: 'dash.side', privacyKey: 'dash.private', csp: false } };
 
   // ---- basics
 
@@ -282,6 +282,16 @@
     for (const e of document.querySelectorAll('time[data-ago]')) e.textContent = fmt.ago(Number(e.dataset.ago));
     for (const e of document.querySelectorAll('time[data-until]')) e.textContent = fmt.until(Number(e.dataset.until));
     for (const e of document.querySelectorAll('time[data-near]')) e.textContent = near(Number(e.dataset.near));
+    for (const e of document.querySelectorAll('[data-stale-at]')) e.toggleAttribute('data-stale', Date.now() >= Number(e.dataset.staleAt)); // a reading grows old
+    for (const e of document.querySelectorAll('.device-state[data-seen]')) { // a device not heard from turns late, then offline
+      const s = Dash.deviceState({ lastSeen: Number(e.dataset.seen) }, { staleAfter: Number(e.dataset.late), offlineAfter: Number(e.dataset.off) });
+      if (e.dataset.state === s) continue;
+      e.dataset.state = s;
+      e.className = `pill device-state ${DEVICE_TONE[s] ?? 'idle'}`;
+      e.lastElementChild.textContent = stateWords(s);
+      const card = e.closest('.device');
+      if (card) card.dataset.state = s;
+    }
   };
   // a time still to come, until it has passed: "in 3h 5m", then "12 min ago". A minute ahead counts as now: clocks differ.
   const SKEW = 60e3;
@@ -805,16 +815,16 @@
   // style anything this way. Dash.applyStyles(el) applies them at once, for a page that measures right after
   // putting markup in. Off (the default), the builders write style="" exactly as before.
   const STYLED = [
-    ['.bar > i, .meter > i, .split > i, .progress > i, .rating-on', 'data-css-w', 'width', (v) => v + '%'],
-    ['.range-track', 'data-css-from', '--from', (v) => v + '%'],
-    ['.range-track', 'data-css-to', '--to', (v) => v + '%'],
+    ['.bar > i, .meter > i, .split > i, .progress > i, .rating-on, .battery-level', 'data-css-w', 'width', (v) => v + '%'],
+    ['.range-track, .reading-scale', 'data-css-from', '--from', (v) => v + '%'],
+    ['.range-track, .reading-scale', 'data-css-to', '--to', (v) => v + '%'],
     ['.chart-col > i', 'data-css-h', 'height', (v) => v + '%'],
     ['.chart-grid', 'data-css-top', 'top', (v) => v + '%'],
     ['.chart-col u', 'data-css-grow', 'flex-grow', (v) => String(v)],
     ['.chart-plot, .line-chart', 'data-css-chart-h', '--chart-h', (v) => v + 'px'],
     ['.line-chart', 'data-css-gut', '--gut', (v) => v + 'px'],
     ['.line-ref, .line-dot, .line-ends > span', 'data-css-top', 'top', (v) => v + '%'],
-    ['.line-dot, .line-x > span', 'data-css-left', 'left', (v) => v + '%'],
+    ['.line-dot, .line-x > span, .reading-mark', 'data-css-left', 'left', (v) => v + '%'],
     ['.spark-box > .dot', 'data-css-x', 'left', (v) => `calc(${v}% - 3.5px)`],
     ['.spark-box > .dot', 'data-css-y', 'top', (v) => `calc(${v}% - 3.5px)`],
   ].map(([where, attr, prop, value]) => [where.split(',').map((s) => `${s.trim()}[${attr}]`).join(', '), attr, prop, value]);
@@ -5496,6 +5506,297 @@
     return askDiscard(list).finally(() => asking.delete(d));
   };
   const closeAsked = (d) => { const q = mayClose(d); if (!q) d.close(); else q.then((yes) => { if (yes && d.open) d.close(); }); };
+
+  // ---- devices (1.19): boards on a serial line, sensor nodes, small Linux boxes
+  // What a device says comes from outside the page: the builders escape all of it, take numbers only where they are
+  // numbers, and read times through Dash.time. None of this talks to a device: the page brings the data.
+
+  // How a device is: Dash.deviceState({ lastSeen }) is 'online' (heard from within staleAfter, 1 min), 'late' (within
+  // offlineAfter, 5 min), 'offline', or 'unknown' (never). A state of its own (state: 'updating', 'error', 'asleep', …) wins.
+  // Times (lastSeen here, at in Dash.reading) are ms, ISO text, or Unix seconds: a number below 10^11 is taken as seconds.
+  // a time from a device: ms, ISO text, or Unix seconds (a number below 10^11, as many devices send it; in ms that would be 1973)
+  const deviceTime = (x) => (isNum(x) && Math.abs(Number(x)) < 1e11 ? Number(x) * 1000 : Dash.time(x));
+  const DEVICE_TONE = { online: 'ok', late: 'warn', offline: 'bad', unknown: 'idle', updating: 'blue', error: 'bad', asleep: 'idle' };
+  Dash.deviceState = (d, { staleAfter = 60e3, offlineAfter = 300e3, now = Date.now() } = {}) => {
+    const own = d && typeof d.state === 'string' ? d.state.trim().toLowerCase() : '';
+    if (own) return own;
+    const seen = deviceTime(d && d.lastSeen);
+    if (!Number.isFinite(seen)) return 'unknown';
+    return now - seen <= staleAfter ? 'online' : now - seen <= offlineAfter ? 'late' : 'offline';
+  };
+  Dash.deviceState.text = { online: 'Online', late: 'Late', offline: 'Offline', unknown: 'Never seen', updating: 'Updating', error: 'Error', asleep: 'Asleep' };
+  const stateWords = (s) => Dash.deviceState.text[s] ?? s.charAt(0).toUpperCase() + s.slice(1);
+  // the state as a pill. One worked out from lastSeen turns late, then offline, by itself as time passes (within 15 s).
+  Dash.deviceState.pill = (d, { staleAfter = 60e3, offlineAfter = 300e3 } = {}) => {
+    const s = Dash.deviceState(d, { staleAfter, offlineAfter }), seen = deviceTime(d && d.lastSeen);
+    const watch = !(d && typeof d.state === 'string' && d.state.trim()) && Number.isFinite(seen);
+    if (watch && hasDom && !ticker) ticker = setInterval(tick, 15000);
+    return `<span class="pill device-state${toneClass(DEVICE_TONE[s] ?? 'idle')}" data-state="${esc(s)}"`
+      + `${watch ? ` data-seen="${seen}" data-late="${Number(staleAfter)}" data-off="${Number(offlineAfter)}"` : ''}><span class="dot"></span><span>${esc(stateWords(s))}</span></span>`;
+  };
+
+  // Signal strength as four bars: Dash.signal(-67) (dBm, as Wi-Fi reports it), Dash.signal(72, { unit: '%' }). scale: the dBm
+  // at which 4, 3, 2 and 1 bars begin (for LTE: [-80, -90, -100, -110]). text: true writes the value beside the bars.
+  const SIGNAL_WORDS = ['none', 'weak', 'fair', 'good', 'excellent'];
+  Dash.signal = (v, { unit = 'dBm', scale = [-55, -67, -80, -90], text = false, label = 'Signal' } = {}) => {
+    const n = isNum(v) ? Number(v) : null;
+    const bars = n == null ? 0 : unit === '%' ? clamp(Math.ceil(n / 25), 0, 4) : scale.filter((s) => n >= s).length;
+    const tone = n == null ? 'idle' : bars >= 3 ? 'ok' : bars === 2 ? 'warn' : 'bad';
+    const value = n == null ? '' : fmt.num(n, 0) + (unit === '%' ? '%' : ' ' + unit);
+    const say = `${label}: ${n == null ? 'unknown' : `${SIGNAL_WORDS[bars]}, ${value}`}`;
+    return `<span class="signal ${tone}" data-bars="${bars}" role="img" aria-label="${esc(say)}" title="${esc(say)}"><span class="signal-bars"><i></i><i></i><i></i><i></i></span>`
+      + `${text ? `<b>${esc(value || NONE)}</b>` : ''}</span>`;
+  };
+
+  // A battery: Dash.battery(64), Dash.battery(12, { charging: true }). At low (20) or below it is warn, at critical (10) bad.
+  const BOLT = '<svg class="battery-bolt" viewBox="0 0 10 16" aria-hidden="true"><path d="M6 0 0 9h4l-1 7 7-10H6z"/></svg>';
+  Dash.battery = (v, { charging = false, low = 20, critical = 10, text = true, label = 'Battery' } = {}) => {
+    const n = isNum(v) ? clamp(Number(v), 0, 100) : null;
+    const tone = n == null ? 'idle' : n <= critical ? 'bad' : n <= low ? 'warn' : 'ok';
+    const say = `${label}: ${n == null ? 'unknown' : fmt.num(n, 0) + '%'}${charging ? ', charging' : ''}`;
+    return `<span class="battery ${tone}" role="img" aria-label="${esc(say)}" title="${esc(say)}"><span class="battery-body"><i class="battery-level"${fillW(n ?? 0)}></i></span>`
+      + `${charging ? BOLT : ''}${text ? `<b>${n == null ? NONE : esc(fmt.num(n, 0) + '%')}</b>` : ''}</span>`;
+  };
+
+  // A sensor's reading: Dash.reading(21.4, { label: 'Temperature', unit: '°C', warn: [18, 26], bad: [10, 32], min: 0, max: 40, at })
+  // warn and bad are the range it should stay in (null: no limit on that side). Outside warn it is warn, outside bad it is
+  // bad, and it says High or Low as well as the colour. min and max draw a scale with the value marked and the warn range on
+  // it. at: when it was read. Its age shows, and once it is older than staleAfter (2 min) it says so, by itself as time passes.
+  // digits: decimals (1); tone: a colour of the page's own instead. What isn't a number shows as —.
+  const above = (v, r) => Array.isArray(r) && isNum(r[1]) && v > Number(r[1]);
+  const below = (v, r) => Array.isArray(r) && isNum(r[0]) && v < Number(r[0]);
+  const sizes = (list) => (strict() ? list.map(([attr, n]) => ` ${attr}="${n}"`).join('') : ` style="${list.map(([, , decl]) => decl).join(';')}"`);
+  Dash.reading = (v, { label = '', unit = '', digits = 1, warn, bad, tone, min, max, at, staleAfter = 120e3, note = '', size = '' } = {}) => {
+    const n = isNum(v) ? Number(v) : null;
+    const hi = n != null && (above(n, bad) ? 'bad' : above(n, warn) ? 'warn' : ''), lo = n != null && (below(n, bad) ? 'bad' : below(n, warn) ? 'warn' : '');
+    const flag = hi || lo ? `<span class="reading-flag">${hi === 'bad' ? 'Too high' : hi ? 'High' : lo === 'bad' ? 'Too low' : 'Low'}</span>` : '';
+    const t = tone ?? (hi === 'bad' || lo === 'bad' ? 'bad' : hi || lo || '');
+    const when = deviceTime(at), old = Number.isFinite(when) ? when + Number(staleAfter) : null;
+    let scale = '';
+    if (isNum(min) && isNum(max) && Number(max) > Number(min)) {
+      const pos = (x) => +clamp((Number(x) - min) / (max - min) * 100, 0, 100).toFixed(2);
+      const r = Array.isArray(warn) ? warn : Array.isArray(bad) ? bad : null;
+      const band = r ? [pos(isNum(r[0]) ? r[0] : min), pos(isNum(r[1]) ? r[1] : max)] : null;
+      scale = `<span class="reading-scale"${band ? ` data-band${sizes([['data-css-from', band[0], `--from:${band[0]}%`], ['data-css-to', band[1], `--to:${band[1]}%`]])}` : ''} aria-hidden="true">`
+        + `${n == null ? '' : `<i class="reading-mark"${sized('data-css-left', pos(n), `left:${pos(n)}%`)}></i>`}</span>`;
+    }
+    const age = Number.isFinite(when) ? `<span class="reading-age">${Dash.ago(when)}<span class="reading-old"> · old</span></span>` : '';
+    return `<div class="reading${toneClass(t)}${size ? ' ' + esc(size) : ''}"${old != null ? ` data-stale-at="${old}"${Date.now() >= old ? ' data-stale' : ''}` : ''}>`
+      + `<div class="label">${esc(label)}</div><div class="value">${esc(n == null ? NONE : fmt.num(n, digits))}${unit ? ` <small>${esc(unit)}</small>` : ''}${flag}</div>${scale}`
+      + `${note || age ? `<div class="note">${note ? `<span>${esc(note)}</span>` : ''}${age}</div>` : ''}</div>`;
+  };
+
+  // A device as a card: Dash.device({ id, name, kind, model, firmware, ip, lastSeen, state, signal, battery, charging, uptime })
+  // Its state comes from lastSeen (Dash.deviceState) and changes by itself; uptime is in seconds; an IPv4 address is blurred
+  // until clicked. readings: [{ label, value, unit, …Dash.reading's options }]; body and actions: HTML of the page's own.
+  // signal: { unit, scale } for Dash.signal; heading: the level of the name's heading (3).
+  Dash.device = (d = {}, { readings = [], body = '', actions = '', staleAfter = 60e3, offlineAfter = 300e3, signal = {}, heading = 3 } = {}) => {
+    const name = d.name ?? d.id ?? 'Device', h = clamp(Number(heading) || 3, 2, 6);
+    const sub = [d.kind, d.model, d.firmware != null && d.firmware !== '' ? `firmware ${d.firmware}` : ''].filter((x) => x != null && x !== '').join(' · ');
+    const meta = [];
+    if (d.signal !== undefined) meta.push(Dash.signal(d.signal, { ...signal, text: true }));
+    if (d.battery !== undefined) meta.push(Dash.battery(d.battery, { charging: Boolean(d.charging) }));
+    if (d.ip) meta.push(`<span class="device-ip">${Dash.maskIps(d.ip)}</span>`);
+    if (isNum(d.uptime)) meta.push(`<span title="${esc('Up for ' + fmt.span(d.uptime * 1000))}">up ${esc(fmt.dur(d.uptime * 1000))}</span>`);
+    const seen = deviceTime(d.lastSeen);
+    if (Number.isFinite(seen)) meta.push(`<span>seen ${Dash.ago(seen)}</span>`);
+    return `<article class="device" data-state="${esc(Dash.deviceState(d, { staleAfter, offlineAfter }))}"${d.id != null ? ` data-key="${esc(d.id)}"` : ''}>`
+      + `<div class="device-head"><div class="device-name"><h${h}>${esc(name)}</h${h}>${sub ? `<span class="device-sub">${esc(sub)}</span>` : ''}</div>${Dash.deviceState.pill(d, { staleAfter, offlineAfter })}</div>`
+      + `${meta.length ? `<div class="device-meta">${meta.join('')}</div>` : ''}`
+      + `${readings.length ? `<div class="device-readings">${readings.map((r) => Dash.reading(r.value, { size: 'sm', ...r })).join('')}</div>` : ''}`
+      + `${body}${actions ? `<div class="device-actions">${actions}</div>` : ''}</article>`;
+  };
+
+  // A board's pins: Dash.pins('io', { pins: [{ name: 'PA5', label: 'LED', mode: 'out', value: 1 }, …], onSet: (pin, value) => … })
+  // mode: 'in' and 'out' (0 or 1, also true/false, 'high'/'low'), 'pwm' (0–1), 'analog' (a number; unit, digits), 'power',
+  // 'ground', or any word, shown as it is. columns: 2 lays them out as a header, numbered as on the board (numbers: false: not).
+  // An output is a button when there is onSet. Pressing it asks onSet for the other value and shows that it waits; the pin
+  // shows only what the device confirms: onSet's answer (the value it took; nothing, or an object, for "as asked"), or update() with
+  // new data. A refusal, or no answer within timeout (10 s), marks the pin failed and keeps its value.
+  Dash.pins = (target, { pins = [], columns = 0, numbers = Number(columns) === 2, onSet, timeout = 10e3, label = 'Pins' } = {}) => {
+    const node = el(target);
+    if (!node || !hasDom) return null;
+    node.__dashPins?.destroy();
+    const control = new AbortController(), { signal } = control;
+    let list = [];
+    const waiting = new Map(), failed = new Map(); // by key: the value asked for; why it failed
+    const keyOf = (p, i) => String(p.id ?? p.name ?? i);
+    const modeOf = (p) => String(p.mode ?? '').trim().toLowerCase();
+    const digital = (p) => /^(in|out|input|output)$/.test(modeOf(p));
+    const output = (p) => /^(out|output)$/.test(modeOf(p)) && typeof onSet === 'function';
+    const high = (v) => v === true || (isNum(v) && Number(v) === 1) || /^(high|on|true)$/i.test(String(v ?? '').trim());
+    const valueText = (p, v = p.value) => {
+      const m = modeOf(p);
+      if (m === 'power' || m === 'ground' || (v === undefined && !digital(p))) return ''; // (a pin that has no value, as one for a UART)
+      if (v == null || v === '') return NONE;
+      if (digital(p)) return high(v) ? 'High' : 'Low';
+      if (m === 'pwm' && isNum(v)) return fmt.num(clamp(Number(v), 0, 1) * 100, 0) + '%';
+      if (isNum(v)) return fmt.num(v, p.digits ?? 2) + (p.unit ? ' ' + p.unit : '');
+      return String(v);
+    };
+    const MODE = { in: 'input', input: 'input', out: 'output', output: 'output', pwm: 'PWM', analog: 'analog', power: 'power', ground: 'ground' };
+    const cell = (p, i) => {
+      const k = keyOf(p, i), m = modeOf(p), want = waiting.get(k), why = failed.get(k), on = digital(p) && high(p.value), name = String(p.name ?? k);
+      const what = m === 'ground' ? 'GND' : m === 'power' ? String(p.label ?? 'power') : MODE[m] ?? m;
+      const inside = `${numbers ? `<span class="pin-n">${i + 1}</span>` : ''}<span class="pin-dot"></span><span class="pin-name">${esc(name)}</span>`
+        + `${p.label && m !== 'power' ? `<span class="pin-label">${esc(p.label)}</span>` : ''}<span class="pin-mode">${esc(what)}</span>`
+        + `<span class="pin-value">${esc(valueText(p))}</span>${want !== undefined ? `<span class="pin-note">→ ${esc(valueText(p, want))}…</span>` : why ? `<span class="pin-note bad" title="${esc(why)}">Failed</span>` : ''}`;
+      const attrs = ` data-key="${esc(k)}" data-mode="${esc(m)}"${on ? ' data-high' : ''}${want !== undefined ? ' aria-busy="true"' : ''}${why ? ' data-failed' : ''}`;
+      if (!output(p)) return `<li class="pin"${attrs}>${inside}</li>`;
+      const say = `${name}${p.label ? ', ' + p.label : ''}, output: ${valueText(p).toLowerCase()}${want !== undefined ? `, setting it ${valueText(p, want).toLowerCase()}` : why ? `, failed: ${why}` : `. Press to set it ${on ? 'low' : 'high'}`}`;
+      return `<li class="pin-cell"><button type="button" class="pin"${attrs} aria-pressed="${on}" aria-label="${esc(say)}">${inside}</button></li>`;
+    };
+    const draw = () => Dash.render(node, `<ul class="pins"${Number(columns) === 2 ? ' data-header' : ''} role="list" aria-label="${esc(label)}">${list.map(cell).join('')}</ul>`, { force: true });
+    const say = (text) => { voiceOf(node).textContent = text; };
+    const set = async (k) => {
+      const p = list.find((q, i) => keyOf(q, i) === k);
+      if (!p || !output(p) || waiting.has(k)) return;
+      const want = high(p.value) ? 0 : 1;
+      waiting.set(k, want);
+      failed.delete(k);
+      draw();
+      let answer, why = null, timer = 0;
+      try {
+        answer = await Promise.race([
+          Promise.resolve().then(() => onSet({ ...p }, want)),
+          new Promise((_, no) => { timer = setTimeout(() => no(new Error('No answer')), timeout); }),
+        ]);
+      } catch (err) {
+        why = String((err && err.message) || err || 'Failed');
+      } finally {
+        clearTimeout(timer);
+      }
+      if (signal.aborted) return;
+      waiting.delete(k);
+      const now = list.find((q, i) => keyOf(q, i) === k);
+      if (!now) return draw();
+      if (why == null) {
+        now.value = answer == null || typeof answer === 'object' ? want : answer; // (an API's whole answer, { ok: true }, is "as asked")
+        say(`${now.name ?? k}: ${valueText(now).toLowerCase()}`);
+      } else {
+        failed.set(k, why);
+        say(`${now.name ?? k}: couldn’t set it (${why})`);
+      }
+      draw();
+    };
+    node.addEventListener('click', (e) => { const b = e.target.closest('button.pin'); if (b && node.contains(b)) set(b.dataset.key); }, { signal });
+    const handle = {
+      el: node,
+      // new data from the device: what it says each pin is (a failure stays shown until its pin changes or is pressed again)
+      update(next) {
+        const was = new Map(list.map((p, i) => [keyOf(p, i), p.value]));
+        list = (next || []).map((p) => ({ ...p }));
+        list.forEach((p, i) => { const k = keyOf(p, i); if (failed.has(k) && was.has(k) && String(was.get(k)) !== String(p.value)) failed.delete(k); });
+        draw();
+      },
+      get pins() { return list.map((p) => ({ ...p })); },
+      get waiting() { return [...waiting.keys()]; },
+      destroy() { if (signal.aborted) return; control.abort(); node.textContent = ''; node.__dashPins = undefined; },
+    };
+    node.__dashPins = handle;
+    handle.update(pins);
+    return handle;
+  };
+
+  // A device's console: const term = Dash.console('term', { onSend: (text) => port.write(text) }); term.write(chunk) with what
+  // comes in. write takes text or bytes (UTF-8, cut anywhere). A line shows when it ends (\n, \r\n or \r); one that hasn't
+  // ended shows after idle (300 ms) of quiet, as a prompt does; one longer than maxLine (4096) goes on in the next line.
+  // Control characters are left out; colours show as in Dash.log. What is sent shows as "> text", and ↑ and ↓ bring it back.
+  // onSend gets the line with eol ('\n') after it; when it fails, the console says so. ready(false, 'Not connected') holds
+  // sending (the box can still be typed in) until ready(). The rest is Dash.log's: term.log, term.add(lines), term.clear().
+  const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]/g; // (tab, the line ends, and ESC, which starts a colour, stay)
+  const OSC = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g; // a window's title and the like, which ends with BEL: out before BEL is
+  // a line that held only escape codes (a shell's "\x1b[2K\r" before it draws its prompt again) is no line; an empty one is
+  const visibleLine = (text) => text === '' || plainText(text) !== '';
+  Dash.console = (target, { onSend, lines = [], max = 2000, eol = '\n', echo = true, history = 50, idle = 300, maxLine = 4096, height = 320, label = 'Console', placeholder = 'Send a line', tools = true, time = true, ready = true, note = '' } = {}) => {
+    const node = el(target);
+    if (!node || !hasDom) return null;
+    node.__dashConsole?.destroy();
+    const control = new AbortController(), { signal } = control;
+    node.classList.add('console');
+    node.innerHTML = `<div class="console-log"></div><form class="console-send" novalidate><input class="input mono" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" aria-label="${esc(placeholder)}" placeholder="${esc(placeholder)}">`
+      + `<button type="submit" class="btn">Send</button><span class="console-note muted" role="status"></span></form>`;
+    const log = Dash.log(node.querySelector('.console-log'), { lines, max, height, label, tools, live: true, time, noun: 'line' });
+    const form = node.querySelector('.console-send'), input = form.querySelector('input'), button = form.querySelector('button'), noteEl = form.querySelector('.console-note');
+    let decoder = null, part = '', lf = false, quiet = 0, sent = [], back = -1, draft = '', open = true;
+    const stamp = (text) => (time ? { text, time: Date.now() } : { text });
+    const flush = () => { clearTimeout(quiet); quiet = 0; if (part) { const text = part; part = ''; if (visibleLine(text)) log.add(stamp(text)); } };
+    const write = (chunk) => {
+      if (signal.aborted || chunk == null) return;
+      let s;
+      if (typeof chunk === 'string') s = chunk;
+      else {
+        decoder ||= new TextDecoder('utf-8'); // (not fatal: a broken byte becomes �; stream: a character cut in two waits for its end)
+        s = decoder.decode(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk, { stream: true });
+      }
+      if (lf && s[0] === '\n') s = s.slice(1); // the \n of a \r\n cut in two
+      lf = false;
+      s = (part + s).replace(OSC, '').replace(CONTROL, '');
+      part = '';
+      const out = [];
+      let from = 0;
+      for (let i = 0; i < s.length; i++) {
+        const c = s[i];
+        if (c === '\n' || c === '\r') {
+          out.push(s.slice(from, i));
+          if (c === '\r' && s[i + 1] === '\n') i++;
+          else if (c === '\r' && i === s.length - 1) lf = true;
+          from = i + 1;
+        } else if (i - from >= maxLine) {
+          out.push(s.slice(from, i));
+          from = i;
+        }
+      }
+      part = s.slice(from);
+      const lines = out.filter(visibleLine);
+      if (lines.length) log.add(lines.map(stamp));
+      clearTimeout(quiet);
+      quiet = part ? setTimeout(flush, idle) : 0;
+    };
+    const hold = (on, why) => {
+      open = Boolean(on);
+      button.disabled = !open;
+      noteEl.textContent = open ? '' : String(why ?? '');
+    };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!open || typeof onSend !== 'function') return;
+      const text = input.value;
+      if (text.trim() && sent[sent.length - 1] !== text) { sent.push(text); if (sent.length > history) sent.shift(); }
+      back = -1;
+      draft = '';
+      input.value = '';
+      if (echo) log.add({ ...stamp(text), source: '>' });
+      try {
+        await onSend(text + eol);
+      } catch (err) {
+        if (!signal.aborted) log.add({ ...stamp(`Couldn’t send: ${(err && err.message) || err}`), level: 'error' });
+      }
+    }, { signal });
+    input.addEventListener('keydown', (e) => {
+      if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !sent.length) return;
+      if (back === -1 && e.key === 'ArrowDown') return;
+      e.preventDefault();
+      if (back === -1) { draft = input.value; back = sent.length; }
+      back += e.key === 'ArrowUp' ? -1 : 1;
+      if (back < 0) back = 0;
+      if (back >= sent.length) { back = -1; input.value = draft; } else input.value = sent[back];
+      input.setSelectionRange(input.value.length, input.value.length);
+    }, { signal });
+    const handle = {
+      el: node, log, write,
+      add: (x) => log.add(x),
+      clear() { part = ''; lf = false; clearTimeout(quiet); log.clear(); },
+      ready(on = true, why = '') { hold(on, why); },
+      get isReady() { return open; },
+      get sent() { return [...sent]; },
+      focus() { input.focus(); },
+      destroy() { if (signal.aborted) return; control.abort(); clearTimeout(quiet); log.destroy(); node.textContent = ''; node.classList.remove('console'); node.__dashConsole = undefined; },
+    };
+    hold(ready, note);
+    node.__dashConsole = handle;
+    return handle;
+  };
 
   // ---- menus and tooltips (wired below; no code needed)
   //

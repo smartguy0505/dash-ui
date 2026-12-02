@@ -761,6 +761,84 @@ test('1.18: Dash.unsaved is there, does nothing without a page, and its words ca
   assert.equal(Dash.form('nowhere', { unsaved: true }), null);
 });
 
+test('1.19: Dash.signal: bars from dBm (Wi-Fi by default, a scale of the page’s own) or percent; its words and colour', () => {
+  const bars = (html) => Number(html.match(/data-bars="(\d)"/)[1]);
+  const tone = (html) => html.match(/class="signal (\w+)"/)[1];
+  assert.deepEqual([-40, -55, -56, -67, -68, -80, -81, -90, -91, -120].map((v) => bars(Dash.signal(v))), [4, 4, 3, 3, 2, 2, 1, 1, 0, 0]);
+  assert.deepEqual([-40, -67, -80, -90, -91].map((v) => tone(Dash.signal(v))), ['ok', 'ok', 'warn', 'bad', 'bad']);
+  assert.deepEqual([0, 1, 25, 26, 50, 51, 75, 76, 100, 140].map((v) => bars(Dash.signal(v, { unit: '%' }))), [0, 1, 1, 2, 2, 3, 3, 4, 4, 4]);
+  assert.deepEqual([-85, -95, -105, -115].map((v) => bars(Dash.signal(v, { scale: [-80, -90, -100, -110] }))), [3, 2, 1, 0]);
+  assert.match(Dash.signal(-67), /aria-label="Signal: good, −67 dBm"/);
+  assert.match(Dash.signal(null), /class="signal idle" data-bars="0"[^>]*aria-label="Signal: unknown"/);
+  assert.match(Dash.signal('<b>', { text: true }), /aria-label="Signal: unknown"[\s\S]*<b>—<\/b>/); // what isn't a number isn't shown as one
+  assert.match(Dash.signal(72, { unit: '%', text: true }), /<b>72%<\/b>/);
+  assert.match(Dash.signal(-67, { label: 'LTE <x>' }), /aria-label="LTE &lt;x&gt;: good/);
+});
+
+test('1.19: Dash.battery: level, colour from low and critical, charging; nothing but numbers', () => {
+  const tone = (html) => html.match(/class="battery (\w+)"/)[1];
+  assert.deepEqual([100, 21, 20, 11, 10, 0, null].map((v) => tone(Dash.battery(v))), ['ok', 'ok', 'warn', 'warn', 'bad', 'bad', 'idle']);
+  assert.match(Dash.battery(64), /style="width:64%"[\s\S]*<b>64%<\/b>/);
+  assert.match(Dash.battery(140), /width:100%[\s\S]*<b>100%<\/b>/);
+  assert.match(Dash.battery(12, { charging: true }), /aria-label="Battery: 12%, charging"[\s\S]*battery-bolt/);
+  assert.doesNotMatch(Dash.battery(12), /battery-bolt/);
+  assert.match(Dash.battery('"><script>'), /aria-label="Battery: unknown"[\s\S]*<b>—<\/b>/);
+  assert.equal(tone(Dash.battery(30, { low: 40, critical: 15 })), 'warn');
+});
+
+test('1.19: Dash.reading: colour and High/Low from warn and bad, the scale, its age, and what isn’t a number', () => {
+  const o = { warn: [18, 26], bad: [10, 32] };
+  const look = (v, more = {}) => { const h = Dash.reading(v, { ...o, ...more }); return [h.match(/class="reading([^"]*)"/)[1].trim(), (h.match(/reading-flag">([^<]+)/) || [])[1] || '']; };
+  assert.deepEqual([21, 18, 26, 26.1, 32, 32.5, 17.9, 10, 9].map((v) => look(v).join('/')), ['/', '/', '/', 'warn/High', 'warn/High', 'bad/Too high', 'warn/Low', 'warn/Low', 'bad/Too low']);
+  assert.deepEqual(look(99, { warn: [null, 60], bad: undefined }), ['warn', 'High']);
+  assert.deepEqual(look(-5, { warn: [0, null], bad: undefined }), ['warn', 'Low']);
+  assert.deepEqual(look(40, { tone: 'blue' }), ['blue', 'Too high']); // a tone of the page's own; the words stay
+  assert.match(Dash.reading(21.44, { unit: '°C' }), /21\.4 <small>°C<\/small>/);
+  assert.match(Dash.reading(21.44, { digits: 0 }), /"value">21<\/div>/);
+  assert.match(Dash.reading('x<b>', { label: '<i>' }), /<div class="label">&lt;i&gt;<\/div><div class="value">—/);
+  const scaled = Dash.reading(30, { ...o, min: 0, max: 40 });
+  assert.match(scaled, /data-band style="--from:45%;--to:65%"/);
+  assert.match(scaled, /reading-mark" style="left:75%"/);
+  assert.match(Dash.reading(50, { min: 0, max: 40 }), /left:100%/); // past the end: at the end
+  assert.doesNotMatch(Dash.reading(5, { min: 10, max: 10 }), /reading-scale/);
+  const t = Date.now();
+  assert.match(Dash.reading(1, { at: t - 1000 }), new RegExp(`data-stale-at="${t - 1000 + 120000}"(?! data-stale)`));
+  assert.match(Dash.reading(1, { at: t - 200e3 }), /data-stale-at="\d+" data-stale>/);
+  assert.match(Dash.reading(1, { at: t - 200e3, staleAfter: 300e3 }), /data-stale-at="\d+">/);
+  assert.doesNotMatch(Dash.reading(1), /data-stale|reading-age/);
+});
+
+test('1.19: Dash.deviceState and Dash.device: the state from lastSeen, a state of its own, and the card escapes what the device says', () => {
+  const t = 1_800_000_000_000;
+  const at = (ms, more = {}) => Dash.deviceState({ lastSeen: t - ms, ...more }, { now: t });
+  assert.deepEqual([0, 60e3, 60001, 300e3, 300001].map((ms) => at(ms)), ['online', 'online', 'late', 'late', 'offline']);
+  assert.equal(Dash.deviceState({}, { now: t }), 'unknown');
+  assert.equal(Dash.deviceState({ lastSeen: 'soon' }, { now: t }), 'unknown');
+  assert.equal(at(999e3, { state: ' Updating ' }), 'updating');
+  assert.equal(Dash.deviceState({ lastSeen: (t - 30e3) / 1000 }, { now: t }), 'online'); // Unix seconds, as many devices send them
+  assert.equal(Dash.deviceState({ lastSeen: (t - 90e3) / 1000 }, { now: t }), 'late');
+  assert.match(Dash.reading(1, { at: (Date.now() - 200e3) / 1000 }), /data-stale>/);
+  assert.equal(Dash.deviceState({ lastSeen: new Date(t - 30e3).toISOString() }, { now: t }), 'online');
+  assert.equal(Dash.deviceState({ lastSeen: t - 90e3 }, { now: t, staleAfter: 120e3 }), 'online');
+  assert.match(Dash.deviceState.pill({ state: 'booting' }), /class="pill device-state idle" data-state="booting"><span class="dot"><\/span><span>Booting<\/span>/);
+  assert.doesNotMatch(Dash.deviceState.pill({ state: 'error', lastSeen: Date.now() }), /data-seen/); // its own state doesn't change by itself
+  assert.match(Dash.deviceState.pill({ lastSeen: Date.now() }), /device-state ok" data-state="online" data-seen="\d+" data-late="60000" data-off="300000"/);
+  const card = Dash.device({ id: 'a"b', name: '<img src=x onerror=alert(1)>', kind: 'node', model: '<s>', firmware: '1.0', ip: '192.0.2.9 <b>', lastSeen: Date.now(), signal: -70, battery: 50, uptime: 90061 },
+    { readings: [{ label: 'Soil', value: 31, unit: '%' }], actions: '<button class="btn">Ping</button>', heading: 4 });
+  assert.doesNotMatch(card, /<img|<s>|9 <b>/); // (the kit's own <b> holds the signal's value)
+  assert.match(card, /<article class="device" data-state="online" data-key="a&quot;b">/);
+  assert.match(card, /<h4>&lt;img src=x onerror=alert\(1\)&gt;<\/h4>/);
+  assert.match(card, /node · &lt;s&gt; · firmware 1\.0/);
+  assert.match(card, /<span class="ip" data-ip="192\.0\.2\.9"[^>]*>192\.0\.2\.9<\/span> &lt;b&gt;/);
+  assert.match(card, /up 1d 1h/);
+  assert.match(card, /class="reading sm"/);
+  assert.match(card, /<div class="device-actions"><button class="btn">Ping<\/button><\/div>/);
+  assert.doesNotMatch(Dash.device({ name: 'x' }), /device-meta|device-readings|device-actions/);
+  assert.equal(Dash.pins('nowhere'), null);
+  assert.equal(Dash.console('nowhere'), null);
+  assert.deepEqual(Object.keys(Dash.deviceState.text).sort(), ['asleep', 'error', 'late', 'offline', 'online', 'unknown', 'updating']);
+});
+
 // ---- the docs site (docs-src/ → docs/ by tools/docs.mjs)
 
 const docsGen = await import(new URL('tools/docs.mjs', root).href);
