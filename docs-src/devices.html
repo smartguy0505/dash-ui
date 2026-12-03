@@ -99,11 +99,11 @@
 
     <section id="talking" data-terms="http https mixed content cors poll websocket">
       <h2>Talking to devices</h2>
-      <p>The pieces above draw; the page brings the data. Three ways it comes, below: a board on USB (<a href="#serial"><code>Dash.serial</code></a>), devices that speak MQTT (<a href="#mqtt"><code>Dash.mqtt</code></a>), and a Linux box that answers over HTTP (<a href="#linux">the agent</a>). Some things to know first:</p>
+      <p>The pieces above draw; the page brings the data. Four ways it comes, below: a board on USB (<a href="#serial"><code>Dash.serial</code></a>), devices that speak MQTT (<a href="#mqtt"><code>Dash.mqtt</code></a>), a Linux box that answers over HTTP (<a href="#linux">the agent</a>), and an ESP32 that serves its own page (<a href="#esp32">with the small kit</a>). Some things to know first:</p>
       <ul>
         <li><b>Served from elsewhere</b>: a page on <code>https://</code> can’t fetch <code>http://</code> or open <code>ws://</code> on a device (the browser blocks mixed content). Serve the page from the device, put both behind the same https, or use https on the device. A page on another origin can read an answer only if the device sends CORS headers (<code>Access-Control-Allow-Origin</code>).</li>
         <li>What a device sends is data from outside: the builders escape it, but a page that builds HTML of its own from it has to escape it too (<code>Dash.esc</code>).</li>
-        <li>None of this has met a real device yet: <code>Dash.serial</code> was tried against a stand-in for the browser’s serial ports, <code>Dash.mqtt</code> against a broker written for the tests.</li>
+        <li>None of this has met a real device yet: <code>Dash.serial</code> was tried against a stand-in for the browser’s serial ports, <code>Dash.mqtt</code> against a broker written for the tests, the ESP32 page against a stand-in for the board, and its sketch has not been compiled.</li>
       </ul>
     </section>
 
@@ -185,4 +185,33 @@ fan.onclick = () =&gt; mq.publish('greenhouse/fan/set', 'on');   // false when i
 python3 examples/agent.py --host 0.0.0.0 --token "$TOKEN"  # from other machines: /status wants the token
 python3 examples/agent.py --cors https://dash.example.org  # for a page served from there</code></pre>
       <p>It serves <code>examples/linux.html</code> with the kit, which asks every 2 s; opened any other way, that page shows a made-up box and says so. A page of your own reads it as any other API: <code>Dash.poll(() =&gt; Dash.api('/status').then(draw), 5000, { live: 'live' })</code>, and <code>Dash.device(status)</code> takes its answer as it is (<code>lastSeen</code> is in Unix seconds).</p>
+    </section>
+
+    <section id="small" data-nav="The small kit" data-terms="small kit small/dash.js small/dash.css tools/small.mjs flash gzip embedded microcontroller size">
+      <h2>The small kit</h2>
+      <p>A board that serves its own page keeps it in flash, where every kilobyte counts. <code>small/dash.css</code> and <code>small/dash.js</code> are the parts of the kit such a page needs: about 19 KB and 24 KB gzipped, where the whole kit is 30 KB and 125 KB. They are used as the whole kit is (link them, or paste them into the page), and what they have works as it does there.</p>
+      <ul>
+        <li><b>What is in it</b>: <code>Dash.esc</code>, <code>isNum</code>, <code>$</code>, <code>on</code>, <code>store</code>, <code>time</code>, <code>fmt</code>, <code>pill</code>, <code>tag</code>, <code>chg</code>, <code>stat</code>, <code>ago</code>, <code>until</code>, <code>tone</code>, <code>render</code>, <code>api</code>, <code>poll</code>, <code>live</code>, <code>toast</code>, <code>copy</code>, <code>theme</code>, <code>lines</code>, <code>spark</code>, <code>gauge</code>, <code>bar</code>, <code>meter</code>, <code>deviceState</code>, <code>signal</code>, <code>battery</code>, <code>reading</code>, <code>device</code> and <code>pins</code>, and what those use. A later version keeps all of these. Of the page wiring: the theme, the top bar, hidden values and IP addresses, the theme and copy buttons, tooltips, menus, popups, a dialog of the page’s own, and the sidebar (as a rail, and as a drawer on a phone), by mouse and by key.</li>
+        <li><b>What isn’t</b>: tables, lists, trees, forms, boards, <code>Dash.dialog</code> and <code>Dash.confirm</code>, the dashboard tools, <code>Dash.serial</code> and <code>Dash.mqtt</code>: a page that needs those uses the whole kit. <code>small/dash.css</code> still has the looks of some parts whose script is left out (number steppers, sliders, drop zones, code fields): those need the whole kit too. The comments are out (the whole kit has them). The first lines of <code>small/dash.js</code> say what it has, now.</li>
+        <li><b>How it is made</b>: <code>node tools/small.mjs</code> cuts it out of <code>dash.js</code> and <code>dash.css</code>, statement by statement and block by block, and checks that nothing it keeps names what it left out. Don’t edit the files in <code>small/</code>; <code>npm test</code> says when they are out of date. <code>node tools/small.mjs --why</code> says why each piece is in.</li>
+      </ul>
+    </section>
+
+    <section id="esp32" data-nav="An ESP32’s own page" data-terms="esp32 arduino webserver send_P content-encoding gzip page.h index.html.gz littlefs spiffs status json heap rssi">
+      <h2>An ESP32’s own page</h2>
+      <p><code>examples/esp32/</code> is a board that shows what it is doing on a page of its own: its name, chip, firmware, address, Wi-Fi signal, how long it has been up, its memory now and at the least, and what it measures, every 3 s. The page only reads: nothing on it changes the board.</p>
+      <ul>
+        <li><code>index.html</code>: the page, with the small kit. Opened from the repository it shows a made-up board and says so; a board that answers later takes over.</li>
+        <li><code>index.html.gz</code> and <code>page.h</code>: the same page with both small files in it, gzipped (about 45 KB): one file, nothing else to load, nothing from the internet. <code>page.h</code> has the bytes as a C array. Both are made by <code>node tools/small.mjs</code>.</li>
+        <li><code>esp32.ino</code>: the sketch, for the Arduino core for the ESP32 (arduino-esp32 4.0.0). Set your network in it, put it and <code>page.h</code> in a folder named <code>esp32</code>, and upload it. It has not been compiled here, nor run on a board.</li>
+      </ul>
+      <p>The board sends the gzipped bytes as they are, and says so in a header; the browser unzips them:</p>
+      <pre class="code"><code>server.sendHeader("Content-Encoding", "gzip");
+server.send_P(200, "text/html; charset=utf-8", (const char *)DASH_PAGE, DASH_PAGE_LEN);</code></pre>
+      <p>(Or put <code>index.html.gz</code> on LittleFS and send it with <code>server.streamFile(file, "text/html")</code>: for a file whose name ends in <code>.gz</code>, WebServer adds that header by itself.) What the page asks for:</p>
+      <ul>
+        <li><code>GET /</code>: the page, with <code>Content-Type: text/html; charset=utf-8</code> and <code>Content-Encoding: gzip</code>.</li>
+        <li><code>GET /status</code>, every 3 s: JSON with <code>name</code>, <code>model</code>, <code>firmware</code>, <code>sdk</code>, <code>ip</code>, <code>rssi</code> (dBm), <code>uptime</code> (seconds), <code>heap</code>: <code>{ free, min, total }</code> (bytes) and <code>readings</code>: <code>[{ label, value, unit }]</code>. Any of them may be missing; add your sensors to <code>readings</code>.</li>
+      </ul>
+      <p>Change the page in <code>index.html</code>, then <code>node tools/small.mjs</code> again and upload. A board that answers on another path, or with more, needs only its own <code>draw</code>: the rest of the page stays as it is.</p>
     </section>

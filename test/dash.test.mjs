@@ -413,7 +413,7 @@ test('dash.css: every light token has a dark value, and every tone class a token
 
 test('every class the pages and helpers use is in dash.css (or the page’s own <style>)', () => {
   const defined = new Set([...css.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]).concat([...utilNames]));
-  const files = ['index.html', ...readdirSync(new URL('examples/', root)).map((f) => 'examples/' + f)];
+  const files = ['index.html', ...readdirSync(new URL('examples/', root), { withFileTypes: true }).filter((f) => f.isFile()).map((f) => 'examples/' + f.name)];
   const missing = [];
   const js = readFileSync(new URL('dash.js', kit), 'utf8');
   const sources = files.map((f) => [f, readFileSync(new URL(f, root), 'utf8')]).concat([['dash.js', js]]);
@@ -907,6 +907,104 @@ test('1.20: examples/agent.py: /status as JSON, the token asked for, its four fi
   } finally {
     agent.kill();
   }
+});
+
+// ---- 1.21 the small kit (small/, by tools/small.mjs) and the ESP32 page (examples/esp32/)
+// (these test small/ as it is in the repository, also with KIT=: it is made from the repository's dash.js and dash.css)
+
+const smallJsText = readFileSync(new URL('small/dash.js', root), 'utf8');
+const smallCss = readFileSync(new URL('small/dash.css', root), 'utf8');
+const Small = require(fileURLToPath(new URL('small/dash.js', root)));
+const promised = [...readFileSync(new URL('tools/small.mjs', root), 'utf8').match(/export const KEEP = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+const espPage = readFileSync(new URL('examples/esp32/index.html', root), 'utf8');
+
+test('1.21: small/ and the ESP32 page’s index.html.gz and page.h are what tools/small.mjs makes', () => {
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('tools/small.mjs', root)), '--check'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, `run node tools/small.mjs: ${r.stdout}${r.stderr}`);
+});
+
+test('1.21: the small kit has every Dash function it promises, of the same version, and fewer than the whole kit', () => {
+  assert.ok(promised.length >= 30, 'read KEEP');
+  assert.deepEqual(promised.filter((n) => Small[n] === undefined), []);
+  assert.equal(Small.version, Dash.version);
+  assert.deepEqual(Small.config, Dash.config);
+  for (const n of Object.keys(Small)) assert.ok(n in Dash, `Dash.${n} is in the small kit only`);
+  for (const n of ['form', 'table', 'list', 'board', 'dialog', 'unsaved', 'serial', 'mqtt']) assert.equal(Small[n], undefined, `Dash.${n} is left out`);
+  assert.ok(gzipSync(smallJsText).length < gzipSync(readFileSync(new URL('dash.js', root))).length / 3);
+});
+
+test('1.21: the small kit’s builders give what the whole kit’s do', () => {
+  const t = 1796200000000;
+  const cases = [
+    ['esc', '<a href="x">&\''], ['isNum', '12'], ['isNum', 'x'], ['pill', 'Online', 'ok'], ['tag', 'x <b>', 'warn'], ['chg', 0.123], ['chg', -0.004, { eps: 0.01 }],
+    ['stat', 'Heap', '42', { unit: 'KB', note: 'free', tone: 'ok' }], ['tone', 0.5, [0.3, 0.7]], ['bar', 0.4, 'ok'], ['meter', 0.7, 'warn'],
+    ['gauge', 0.42, { name: 'Heap', sub: 'free' }], ['gauge', null], ['spark', [1, 3, 2, 5, 4]], ['spark', []], ['signal', -67], ['signal', -95, { text: true }], ['signal', null],
+    ['battery', 18, { charging: true }], ['battery', undefined],
+    ['reading', 21.5, { label: 'Air', unit: '°C', warn: [5, 26], bad: [0, 35], min: 0, max: 40, at: t, now: t }], ['reading', null, { label: 'Off' }],
+    ['device', { id: 'e1', name: 'esp32-<1>', kind: 'ESP32', model: 'ESP32-S3', firmware: '1.0', ip: '192.0.2.7', signal: -60, battery: 80, uptime: 3600, lastSeen: t },
+      { readings: [{ label: 'Chip', value: 48.2, unit: '°C' }], heading: 2 }],
+    ['deviceState', { lastSeen: t }], ['time', '2026-12-03T10:00:00Z'], ['ago', t - 90e3], ['until', t + 90e3],
+  ];
+  for (const [name, ...args] of cases) assert.equal(JSON.stringify(Small[name](...args)), JSON.stringify(Dash[name](...args)), `Dash.${name}(${JSON.stringify(args).slice(1, 60)}…)`);
+  for (const [f, fn] of Object.entries(Dash.fmt)) {
+    if (typeof fn !== 'function') continue;
+    for (const v of [0, -63, 1234.5678, 0.0423, 93784e3, null]) assert.equal(JSON.stringify(Small.fmt[f](v)), JSON.stringify(fn(v)), `Dash.fmt.${f}(${v})`);
+  }
+  assert.equal(Small.deviceState.pill({ lastSeen: t }), Dash.deviceState.pill({ lastSeen: t }));
+});
+
+test('1.21: every class the ESP32 page and the small kit use is in small/dash.css', () => {
+  const defined = new Set([...smallCss.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]));
+  const missing = [];
+  for (const [file, text] of [['examples/esp32/index.html', espPage], ['small/dash.js', smallJsText]]) {
+    for (const [, list] of text.matchAll(/class="([^"]*)"/g)) {
+      for (const c of list.replace(/\$\{[^}]*\}/g, ' ').split(/\s+/)) if (/^-?[a-zA-Z][\w-]*$/.test(c) && !defined.has(c)) missing.push(`${file}: .${c}`);
+    }
+    for (const [, call, set] of text.matchAll(/classList\.(?:add|remove|toggle|contains)\(([^)]*)\)|className = ([^;]*);/g)) {
+      for (const c of [...(call ?? set).matchAll(/['`]([\w -]+)/g)].flatMap((m) => m[1].trim().split(/\s+/))) if (c && !defined.has(c)) missing.push(`${file}: .${c} (in the script)`);
+    }
+  }
+  assert.deepEqual([...new Set(missing)], []);
+});
+
+test('1.21: the small files can be pasted into a page, and small/dash.css has both dark palettes, the same', () => {
+  assert.doesNotMatch(smallJsText, /<\/script|<!--/i);
+  assert.doesNotMatch(smallCss, /<\/style/i);
+  const block = (re) => smallCss.match(re)?.[1].replace(/\s+/g, ' ').trim();
+  assert.ok(block(/:root\[data-theme="dark"\] \{([^}]*)\}/));
+  assert.equal(block(/:root:not\(\[data-theme="light"\]\) \{([^}]*)\}/), block(/:root\[data-theme="dark"\] \{([^}]*)\}/));
+  assert.equal(block(/:root\[data-theme="dark"\] \{([^}]*)\}/), css.match(/:root\[data-theme="dark"\] \{([^}]*)\}/)[1].replace(/\s+/g, ' ').trim());
+});
+
+test('1.21: the ESP32 page as the board serves it: one gzipped file with both small files in it, and page.h the same bytes', () => {
+  const gz = readFileSync(new URL('examples/esp32/index.html.gz', root));
+  const html = (await_ => require('node:zlib').gunzipSync(gz).toString('utf8'))();
+  assert.ok(html.includes(`<style>\n${smallCss}</style>`) && html.includes(`<script>\n${smallJsText}</script>`));
+  assert.doesNotMatch(html, /<(?:link|script|img|iframe)[^>]*\s(?:href|src)=|@import|url\(\s*["']?(?:https?:)?\/\//i, 'it loads nothing');
+  assert.equal(html.replace(`<style>\n${smallCss}</style>`, '').replace(`<script>\n${smallJsText}</script>`, ''),
+    espPage.replace('<link rel="stylesheet" href="../../small/dash.css">', '').replace('<script src="../../small/dash.js"></script>', ''));
+  const h = readFileSync(new URL('examples/esp32/page.h', root), 'utf8');
+  const bytes = Buffer.from([...h.slice(h.indexOf('DASH_PAGE[] = {')).matchAll(/0x([0-9a-f]{2})/g)].map((m) => parseInt(m[1], 16)));
+  assert.ok(bytes.equals(gz), 'page.h has the bytes of index.html.gz');
+  assert.ok(gz.length < 60 * 1024, `${gz.length} bytes`);
+});
+
+test('1.21: esp32.ino answers what the page asks: the two paths, the gzip header, and every field of /status the page reads', () => {
+  const ino = readFileSync(new URL('examples/esp32/esp32.ino', root), 'utf8');
+  assert.match(ino, /server\.on\("\/", HTTP_GET, sendPage\)/);
+  assert.match(ino, /server\.on\("\/status", HTTP_GET, sendStatus\)/);
+  assert.match(ino, /sendHeader\("Content-Encoding", "gzip"\);[\s\S]*send_P\(200, "text\/html; charset=utf-8", \(const char \*\)DASH_PAGE, DASH_PAGE_LEN\)/);
+  assert.match(espPage, /Dash\.api\('status'\)/);
+  const script = espPage.slice(espPage.indexOf('const draw'), espPage.indexOf('const refresh'));
+  const read = new Set([...script.matchAll(/\bst\.(\w+)/g), ...script.matchAll(/\bheap\.(\w+)/g)].map((m) => m[1]));
+  const said = new Set([...ino.matchAll(/\\"(\w+)\\":/g)].map((m) => m[1]));
+  assert.ok(read.size >= 10, [...read].join());
+  assert.deepEqual([...read].filter((k) => !said.has(k)), []);
+  const json = ino.match(/snprintf\(json, sizeof json,\s*((?:"(?:[^"\\]|\\.)*"\s*)+)/)[1];
+  const format = [...json.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]).join('').replace(/\\(.)/g, '$1');
+  const filled = format.replace(/%[ld]*[sdu]|%s/g, (f) => (f.endsWith('s') ? 'x' : '1')); // (what snprintf puts in, near enough: a string or a number)
+  assert.doesNotThrow(() => JSON.parse(filled.replace(/"value":x/, '"value":1')), filled);
+  assert.match(ino, /isnan\(t\)\) strcpy\(chip, "null"\)/, 'a chip without a sensor gives null, not nan');
 });
 
 // ---- the docs site (docs-src/ → docs/ by tools/docs.mjs)

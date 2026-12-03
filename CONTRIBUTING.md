@@ -5,7 +5,7 @@ For people and for coding agents. The [README](README.md) says what the kit has 
 In one minute:
 
 1. The kit is `dash.css` and `dash.js`, written by hand. There is nothing to build or install to use it.
-2. `docs/`, `dash-utils.css` and `screenshots/` are **generated**. Change what they come from, never the files themselves.
+2. `docs/`, `dash-utils.css`, `small/`, `examples/esp32/index.html.gz`, `examples/esp32/page.h` and `screenshots/` are **generated**. Change what they come from, never the files themselves.
 3. Versions only add things: a page written for an older version must look and work as it did.
 4. The repository is public: **made-up data only**.
 5. A change is done when the three test suites pass, its docs are written, and somebody has *looked at it and used it* in a browser.
@@ -37,6 +37,7 @@ npm i --no-save playwright-core && npx playwright-core install --only-shell chro
 | `docs/*.html`, `docs/search.js` | `node tools/docs.mjs` | the docs site. (`docs/docs.css` and `docs/docs.js` are by hand) |
 | `index.html` | by hand | the gallery: every component on one page |
 | `examples/` | by hand | whole pages made with the kit |
+| `small/`, `examples/esp32/index.html.gz`, `examples/esp32/page.h` | `node tools/small.mjs` | the small kit, cut out of `dash.css` and `dash.js`, and the ESP32 page with it in it, gzipped |
 | `screenshots/` | `node tools/shots.mjs` | the pictures in the README |
 | `test/` | by hand | the tests, and the pages they open |
 | `README.md` | by hand | the reference: every class, every function |
@@ -97,7 +98,7 @@ For a new component; a fix needs the steps that apply.
 7. **What is generated**:
 
    ```sh
-   node tools/utils.mjs && node tools/docs.mjs
+   node tools/utils.mjs && node tools/docs.mjs && node tools/small.mjs
    node tools/shots.mjs            # if a page in the README's pictures looks different now
    ```
 
@@ -136,7 +137,7 @@ Never weaken a check to get a change through. If it is wrong, say why in the com
 Everything above, and:
 
 - Read the component's neighbours in `dash.css` and `dash.js` before you write; match how they are written.
-- Don't edit `docs/*.html`, `docs/search.js`, `dash-utils.css` or `screenshots/`. Don't add dependencies, a build step or a framework.
+- Don't edit `docs/*.html`, `docs/search.js`, `dash-utils.css`, `small/`, `examples/esp32/index.html.gz`, `examples/esp32/page.h` or `screenshots/`. Don't add dependencies, a build step or a framework.
 - Take a screenshot and *look at it* before you say that something works, and use it with real input. Passing checks are not enough.
 - Report what you ran and what came out, also what failed and what you didn't try. The suites run in Chromium only: don't claim other browsers.
 - Don't put names, addresses, keys, host names or paths from the machine you work on into the repository.

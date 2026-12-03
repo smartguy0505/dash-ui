@@ -5838,6 +5838,235 @@ let reference;
   });
 }
 
+
+// ---- 1.21 the small kit (small/, test/small.html) and the ESP32 page (examples/esp32/, from test/esp32-board.mjs)
+// The small kit is checked against the whole one: the same page with the whole kit put in its place must look and behave the same.
+{
+  const { esp32Board } = await import('./esp32-board.mjs');
+  const status = { name: 'shed-2', model: 'ESP32-S3', firmware: '1.0.0', sdk: 'v5.5', ip: '192.0.2.40', rssi: -63, uptime: 93784,
+    heap: { free: 187000, min: 151000, total: 327680 }, readings: [{ label: 'Chip', value: 41.5, unit: '°C' }] };
+  const board = await esp32Board(structuredClone(status));
+  const origin = new URL(url).origin;
+  const is = (got, want) => [JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got)];
+  const test = async (name, fn) => {
+    let t;
+    try {
+      const [ok, detail] = await Promise.race([fn(), new Promise((_, no) => { t = setTimeout(() => no(new Error('it takes too long')), 40000); })]);
+      check('1.21 small kit: ' + name, ok, detail);
+    } catch (e) { check('1.21 small kit: ' + name, false, 'threw ' + String(e && e.message).split('\n')[0]); }
+    clearTimeout(t);
+  };
+  // a tab; with kit 'whole', the whole kit is sent where the page asks for small/dash.css and small/dash.js
+  const opened = [];
+  const tabOf = async ({ kit: which = 'small', width = 1100, height = 800, ...more } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, locale: 'en-US', reducedMotion: 'reduce', ...more });
+    opened.push(ctx);
+    if (which === 'whole') for (const f of ['dash.css', 'dash.js']) await ctx.route(`**/small/${f}`, (r) => r.fulfill({ path: join(kit, f), contentType: TYPES[extname(f)] }));
+    const tab = await ctx.newPage();
+    tab.setDefaultTimeout(8000);
+    tab.errs = [];
+    tab.on('pageerror', (e) => tab.errs.push(e.message));
+    tab.on('console', (m) => { if (m.type() === 'error' && !/404/.test(m.text())) tab.errs.push(m.text()); });
+    return { ctx, tab };
+  };
+  const shown = (tab) => tab.evaluate(() => ({
+    name: document.querySelector('#card h2')?.textContent, madeUp: !document.getElementById('made-up').hidden, live: document.getElementById('live').dataset.state,
+    stats: [...document.querySelectorAll('#stats .stat .value')].map((v) => v.textContent.trim()),
+  }));
+
+  await test('the ESP32 page from the board: one gzipped file with the small kit in it; it asks for nothing else, and shows what /status says', async () => {
+    const { tab } = await tabOf();
+    const res = await tab.goto(board.url, { waitUntil: 'load' });
+    await tab.waitForFunction(() => document.getElementById('live').dataset.state === 'on');
+    const got = await tab.evaluate(() => ({
+      kit: [typeof Dash.device, typeof Dash.form, Dash.version], files: [document.querySelectorAll('link[href], script[src]').length, document.styleSheets.length],
+      gauges: [...document.querySelectorAll('#gauges .gauge svg')].map((g) => g.getAttribute('aria-label')),
+      chip: document.querySelector('#card .reading .value')?.textContent.trim(), lines: document.querySelectorAll('#heap-line svg, #rssi-line svg').length,
+    }));
+    return is([res.headers()['content-encoding'], got, await shown(tab), board.other, tab.errs],
+      ['gzip', { kit: ['function', 'undefined', await tab.evaluate(() => Dash.version)], files: [0, 1], gauges: ['In use now 43%', 'At most 54%'], chip: '41.5 °C', lines: 2 },
+        { name: 'shed-2', madeUp: false, live: 'on', stats: ['1d 2h', '183 KB', '147 KB', '−63 dBm'] }, [], []]);
+  });
+
+  await test('a board that goes away: the page says so and keeps the last numbers; back again, it goes on', async () => {
+    const { tab } = await tabOf();
+    await tab.goto(board.url, { waitUntil: 'load' });
+    await tab.waitForFunction(() => document.getElementById('live').dataset.state === 'on');
+    board.down = true;
+    await tab.waitForFunction(() => document.getElementById('live').dataset.state === 'off');
+    const away = await shown(tab);
+    const said = await tab.evaluate(() => document.getElementById('live').textContent);
+    board.status = { ...structuredClone(status), uptime: 200000, heap: { ...status.heap, free: 190000 } };
+    board.down = false;
+    await tab.waitForFunction(() => document.getElementById('live').dataset.state === 'on');
+    const back = await shown(tab);
+    board.status = structuredClone(status);
+    return is([away, /Can’t reach/.test(said), back, tab.errs.filter((e) => !/Failed to fetch|ERR_/.test(e))],
+      [{ name: 'shed-2', madeUp: false, live: 'off', stats: ['1d 2h', '183 KB', '147 KB', '−63 dBm'] }, true,
+        { name: 'shed-2', madeUp: false, live: 'on', stats: ['2d 7h', '186 KB', '147 KB', '−63 dBm'] }, []]);
+  });
+
+  await test('the ESP32 page off a board: made-up numbers, and it says so; a board that answers later takes over', async () => {
+    const { ctx, tab } = await tabOf();
+    await tab.goto(origin + '/examples/esp32/index.html', { waitUntil: 'load' }); // (this server has no status: a 404)
+    await tab.waitForFunction(() => !document.getElementById('made-up').hidden && document.querySelector('#card h2'));
+    const before = await shown(tab);
+    await ctx.route('**/examples/esp32/status', (r) => r.fulfill({ json: status }));
+    await tab.waitForFunction(() => document.querySelector('#card h2')?.textContent === 'shed-2');
+    const after = await shown(tab);
+    return is([before.madeUp, before.name, after], [true, 'greenhouse-1', { name: 'shed-2', madeUp: false, live: 'on', stats: ['1d 2h', '183 KB', '147 KB', '−63 dBm'] }]);
+  });
+
+  await test('the ESP32 page looks the same with the small kit and with the whole one: light, dark, 390 px, forced colours', async () => {
+    const out = [];
+    for (const [mode, more] of [['light', {}], ['dark', { colorScheme: 'dark' }], ['390 px', { width: 390 }], ['forced colours', { forcedColors: 'active' }]]) {
+      const shots = [];
+      for (const which of ['small', 'whole']) {
+        const { ctx, tab } = await tabOf({ kit: which, ...more });
+        await ctx.route('**/examples/esp32/status', (r) => r.fulfill({ json: status }));
+        await tab.clock.setFixedTime(new Date('2026-12-03T10:00:00Z'));
+        await tab.goto(origin + '/examples/esp32/index.html', { waitUntil: 'load' });
+        await tab.waitForFunction(() => document.getElementById('live').dataset.state === 'on' && document.querySelector('#card h2')?.textContent === 'shed-2');
+        await tab.evaluate(() => document.fonts.ready);
+        await tab.mouse.move(1, 1);
+        shots.push({ png: await tab.screenshot({ fullPage: true }), kit: await tab.evaluate(() => typeof Dash.form), errs: tab.errs });
+        await ctx.close();
+      }
+      out.push([mode, shots.map((x) => x.kit).join(), shots[0].png.equals(shots[1].png) ? 'same' : `differ (${shots[0].png.length} and ${shots[1].png.length} bytes)`, ...shots.flatMap((x) => x.errs)]);
+    }
+    return is(out, ['light', 'dark', '390 px', 'forced colours'].map((m) => [m, 'undefined,function', 'same']));
+  });
+
+  // test/small.html, walked the same way with each kit: what it shows after each step
+  const smallState = () => ({
+    theme: document.documentElement.dataset.theme ?? null, values: document.documentElement.dataset.values ?? null,
+    pressed: [...document.querySelectorAll('[data-theme-set]')].map((b) => b.getAttribute('aria-pressed')).join(),
+    eye: document.getElementById('eye').getAttribute('aria-label'), ip: document.querySelector('#ip .ip')?.className, money: document.getElementById('money').textContent,
+    key: document.getElementById('key').className, focus: document.activeElement?.id || document.activeElement?.className || null,
+    tip: [...document.querySelectorAll('[role="tooltip"]')].filter((t) => t.checkVisibility()).map((t) => t.textContent).join(),
+    toast: [...document.querySelectorAll('.toast')].filter((t) => t.textContent).map((t) => `${t.textContent} (${t.closest('dialog') ? 'in the dialog' : 'on the page'})`).join(),
+    copy: document.getElementById('copy').textContent, menu: document.getElementById('menu').open, dialog: document.getElementById('dlg').open,
+    popup: [...document.querySelectorAll('.popup')].filter((p) => p.checkVisibility()).map((p) => p.textContent.trim()).join(),
+    shell: document.getElementById('shell').className, group: document.getElementById('group').open, toggle: document.getElementById('toggle').getAttribute('aria-expanded'),
+    pins: [...document.querySelectorAll('#io .pin')].map((p) => p.textContent.replace(/\s+/g, ' ').trim()).join(' | '),
+    card: [document.querySelector('#card .device')?.dataset.state, document.querySelector('#card .device-meta')?.textContent, Boolean(document.querySelector('#card [data-stale]'))].join(' / '),
+  });
+  const at = (seen, name) => seen.find(([n]) => n === name)?.[1] ?? {};
+  const walk = async (which, { width = 1000, clock, pause = 0, motion = 'reduce', touch = false, steps }) => {
+    const { ctx, tab } = await tabOf({ kit: which, width, height: 800, reducedMotion: motion, hasTouch: touch });
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    if (clock) await tab.clock.install({ time: clock });
+    await tab.goto(origin + '/test/small.html', { waitUntil: 'load' });
+    const seen = [['start', await tab.evaluate(smallState)]];
+    // after each step, a timer set after the kit's own (its focus moves wait for one): those have run
+    // (pause: the drawer slides for .2 s, and moves the focus when it is there; as the 1.8 check of it waits)
+    for (const [name, step] of steps) { await step(tab); await tab.evaluate((ms) => new Promise((ok) => setTimeout(ok, ms)), pause); seen.push([name, await tab.evaluate(smallState)]); }
+    const kitIs = await tab.evaluate(() => typeof Dash.form);
+    await ctx.close();
+    return { kit: kitIs, seen, errs: tab.errs };
+  };
+  const both = async (options) => {
+    const small = await walk('small', options), whole = await walk('whole', options);
+    const differ = small.seen.map(([name, st], i) => [name, Object.keys(st).filter((k) => JSON.stringify(st[k]) !== JSON.stringify(whole.seen[i]?.[1][k]))])
+      .filter(([, keys]) => keys.length).map(([name, keys]) => `${name}: ${keys.map((k) => `${k} ${JSON.stringify(at(small.seen, name)[k])} / ${JSON.stringify(at(whole.seen, name)[k])}`).join()}`);
+    return { small, differ, kits: [small.kit, whole.kit], errs: [...small.errs, ...whole.errs] };
+  };
+
+  await test('the page wiring the small kit keeps does what the whole kit’s does, by mouse and by key: theme, hidden values and boxes, IPs, copy, tooltips, menus, popups, a dialog of the page’s own, pins, the rail', async () => {
+    const { small, differ, kits, errs } = await both({ steps: [
+      ['dark', (tab) => tab.click('#dark')],
+      ['ip by key', async (tab) => { await tab.focus('#ip .ip'); await tab.keyboard.press('Enter'); }],
+      ['ip by key again', (tab) => tab.keyboard.press(' ')],
+      ['ip by mouse', (tab) => tab.click('#ip .ip')],
+      ['hide', (tab) => tab.click('#eye')],
+      ['box clicked', (tab) => tab.click('#key')],
+      ['box left', (tab) => tab.click('.panel-head h2')],
+      ['show', (tab) => tab.click('#eye')],
+      ['copy', async (tab) => { await tab.click('#copy'); await tab.waitForFunction(() => document.querySelector('.toast')?.textContent); }],
+      ['tip by key', async (tab) => { // (once the copy button says Copy again, on its own timer; the focus is still on it)
+        await tab.waitForFunction(() => document.getElementById('copy').textContent === 'Copy', null, { timeout: 5000 });
+        await tab.keyboard.press('Tab'); await tab.waitForTimeout(300);
+      }],
+      ['tip Escape', (tab) => tab.keyboard.press('Escape')],
+      ['tip by mouse', async (tab) => { await tab.hover('#tip'); await tab.waitForTimeout(700); }],
+      ['menu', async (tab) => { await tab.mouse.move(600, 700); await tab.click('#more'); }],
+      ['menu Escape', (tab) => tab.keyboard.press('Escape')],
+      ['menu item', async (tab) => { await tab.click('#more'); await tab.click('#item'); }],
+      ['popup', async (tab) => { await tab.click('#pop'); await tab.waitForSelector('.popup'); }],
+      ['popup Escape', (tab) => tab.keyboard.press('Escape')],
+      ['popup closed', async (tab) => { await tab.click('#pop'); await tab.waitForSelector('.popup'); await tab.click('#pop-close'); }],
+      ['dialog toast', async (tab) => { await tab.waitForFunction(() => !document.querySelector('.toast.show')); await tab.click('#open-dlg'); await tab.click('#dlg-toast'); }],
+      ['dialog dismissed', async (tab) => { await tab.click('#dlg-close'); await tab.waitForFunction(() => document.getElementById('dlg').dataset.closes === '1'); }],
+      ['dialog outside', async (tab) => { await tab.click('#open-dlg'); await tab.mouse.click(8, 790); await tab.waitForFunction(() => document.getElementById('dlg').dataset.closes === '2'); }],
+      ['dialog over a toast', async (tab) => {
+        const was = await tab.evaluate(() => Number(document.getElementById('dlg').dataset.toggles || 0));
+        await tab.click('#toast-open');
+        await tab.waitForFunction((n) => Number(document.getElementById('dlg').dataset.toggles || 0) > n, was); // (its toggle has come)
+      }],
+      ['dialog Escape', async (tab) => { await tab.keyboard.press('Escape'); await tab.waitForFunction(() => document.getElementById('dlg').dataset.closes === '3'); }],
+      ['pin', async (tab) => { await tab.click('#io button'); await tab.waitForTimeout(300); }],
+      ['rail', (tab) => tab.click('#toggle')],
+      ['rail group', (tab) => tab.click('#group-head')],
+    ] });
+    const s = small.seen, want = {
+      dark: [s[1][1].theme, s[1][1].pressed], ip: [at(s, 'ip by key').ip, at(s, 'ip by key again').ip, at(s, 'ip by mouse').ip],
+      hide: [at(s, 'hide').values, at(s, 'hide').money.includes('1,234.50'), at(s, 'box clicked').key, at(s, 'box left').key, at(s, 'show').money],
+      copy: [at(s, 'copy').toast, at(s, 'copy').copy], tip: [at(s, 'tip by key').tip, at(s, 'tip Escape').tip, at(s, 'tip by mouse').tip],
+      menu: [at(s, 'menu').menu, at(s, 'menu Escape').menu, at(s, 'menu Escape').focus, at(s, 'menu item').menu],
+      popup: [at(s, 'popup').popup, at(s, 'popup Escape').popup, at(s, 'popup closed').popup],
+      dialog: [at(s, 'dialog toast').dialog, at(s, 'dialog toast').toast, at(s, 'dialog dismissed').dialog, at(s, 'dialog outside').dialog,
+        at(s, 'dialog over a toast').toast, at(s, 'dialog Escape').dialog, at(s, 'dialog Escape').toast],
+      pin: [s[0][1].pins, at(s, 'pin').pins], rail: [at(s, 'rail').shell, at(s, 'rail').toggle, at(s, 'rail group').shell, at(s, 'rail group').group],
+    };
+    return is([kits, differ, want, errs], [['undefined', 'function'], [], {
+      dark: ['dark', 'false,false,true'], ip: ['ip shown', 'ip', 'ip shown'],
+      hide: ['hidden', false, 'input reveal', 'input', '1,234.50'], copy: ['Copied (on the page)', 'Copied ✓'],
+      tip: ['Free memory, in kilobytes', '', 'Free memory, in kilobytes'], menu: [true, false, 'more', false],
+      popup: ['A board that doesn’t exist.Close', '', ''], dialog: [true, 'Saved (in the dialog)', false, false, 'Working (in the dialog)', false, 'Working (on the page)'],
+      pin: ['GPIO2LEDoutputLow | GPIO4DoorinputHigh', 'GPIO2LEDoutputHigh | GPIO4DoorinputHigh'],
+      rail: ['shell offcanvas collapsed', 'false', 'shell offcanvas', true] }, []]);
+  });
+
+  await test('the sidebar as a drawer on a phone, with the small kit as with the whole one: open, Escape, a click beside it, a link, Dash.side, wider again', async () => {
+    // (with motion, as the 1.8 check of the drawer: with reduced motion the focus doesn't go into the drawer, in the whole kit too)
+    const { small, differ, kits, errs } = await both({ width: 390, pause: 350, motion: 'no-preference', steps: [
+      ['open', (tab) => tab.click('#toggle')],
+      ['Escape', (tab) => tab.keyboard.press('Escape')],
+      ['beside', async (tab) => { await tab.click('#toggle'); await tab.waitForTimeout(350); await tab.mouse.click(380, 600); }],
+      ['by code', (tab) => tab.evaluate(() => Dash.side.open())],
+      ['link', (tab) => tab.click('#nav-now')],
+      ['wider', async (tab) => { await tab.evaluate(() => Dash.side.open()); await tab.waitForTimeout(350); await tab.setViewportSize({ width: 1000, height: 800 }); }],
+    ] });
+    const s = small.seen;
+    return is([kits, differ, s.map(([n, st]) => `${n}: ${st.shell} ${st.toggle} ${st.focus}`), errs], [['undefined', 'function'], [],
+      ['start: shell offcanvas false null', 'open: shell offcanvas side-open true nav-now', 'Escape: shell offcanvas false toggle', 'beside: shell offcanvas false toggle',
+        'by code: shell offcanvas side-open true nav-now', 'link: shell offcanvas false toggle', 'wider: shell offcanvas true toggle'], []]);
+  });
+
+  await test('by finger, with the small kit as with the whole one: hidden values, a hidden text box, an IP', async () => {
+    const { small, differ, kits, errs } = await both({ touch: true, steps: [
+      ['hide', (tab) => tab.tap('#eye')],
+      ['box tapped', (tab) => tab.tap('#key')],
+      ['box left', (tab) => tab.tap('.panel-head h2')],
+      ['ip', (tab) => tab.tap('#ip .ip')],
+    ] });
+    const s = small.seen;
+    return is([kits, differ, s.map(([n, st]) => `${n}: ${st.values} ${st.key} ${st.ip}`), errs], [['undefined', 'function'], [],
+      ['start: null input ip', 'hide: hidden input ip', 'box tapped: hidden input reveal ip', 'box left: hidden input ip', 'ip: hidden input ip shown'], []]);
+  });
+
+  await test('time goes on the same with the small kit: a device card goes late, then offline, and a reading old', async () => {
+    const { small, differ, kits, errs } = await both({ clock: new Date('2026-12-03T10:00:00Z'), steps: [
+      ['2 min', (tab) => tab.clock.runFor(2 * 60e3 + 20e3)],
+      ['6 min', (tab) => tab.clock.runFor(4 * 60e3)],
+    ] });
+    return is([kits, differ, small.seen.map(([n, st]) => `${n}: ${st.card}`), errs], [['undefined', 'function'], [],
+      ['start: online / up 1h 0mseen just now / false', '2 min: late / up 1h 0mseen 2 min ago / true', '6 min: offline / up 1h 0mseen 6 min ago / true'], []]);
+  });
+
+  for (const ctx of opened) await ctx.close().catch(() => {});
+  await board.close();
+}
 await browser.close();
 server.close();
 for (const e of errors) results.push({ name: 'page error', ok: false, detail: e });

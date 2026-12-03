@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Small kit</title>
+<link rel="stylesheet" href="../small/dash.css">
+<script src="../small/dash.js"></script>
+</head>
+<body>
+<!-- what the small kit keeps of the page wiring, every branch of it: test/behaviour.mjs uses it here with the small kit,
+     and again with the whole one in its place, by mouse and by key, and the two must come out the same -->
+<header class="topbar">
+  <button type="button" class="side-toggle" data-toggle-side aria-label="Sidebar" id="toggle">≡</button>
+  <div class="brand"><span class="mark">S</span><h1>Small kit</h1></div>
+  <div class="top-right">
+    <button type="button" class="icon-btn" data-privacy="values" id="eye"></button>
+    <div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-set="system">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark" id="dark">Dark</button></div>
+  </div>
+</header>
+<div class="shell offcanvas" id="shell">
+  <aside class="sidebar" id="side">
+    <div class="side-head">Board</div>
+    <a class="nav-item" href="#now" id="nav-now" aria-current="page"><span class="nav-main"><span class="nav-name">Now</span></span></a>
+    <details class="nav-group" id="group"><summary class="nav-item" id="group-head"><span class="nav-main"><span class="nav-name">Sensors</span></span></summary>
+      <div class="nav-list"><a class="nav-item" href="#air" id="nav-air"><span class="nav-main"><span class="nav-name">Air</span></span></a></div></details>
+  </aside>
+  <main class="content">
+    <div class="panel">
+      <div class="panel-head"><h2>Board</h2></div>
+      <p>Address: <span id="ip"></span> · Saved: <span id="money"></span></p>
+      <div class="row">
+        <button type="button" class="btn" data-copy="192.0.2.7" id="copy">Copy</button>
+        <span class="tag" data-tooltip="Free memory, in kilobytes" tabindex="0" id="tip">Heap</span>
+        <details class="menu" id="menu"><summary class="btn" id="more">More</summary><div class="menu-list"><button type="button" id="item">Restart page</button></div></details>
+        <button type="button" class="btn" data-popup="about" id="pop">About</button>
+        <button type="button" class="btn" id="open-dlg">Settings</button>
+        <button type="button" class="btn" id="toast-open">Save and open</button>
+        <input class="input" data-private value="made-up-key" aria-label="Key" id="key">
+      </div>
+      <template id="about"><p>A board that doesn’t exist.</p><button type="button" class="btn" data-dismiss id="pop-close">Close</button></template>
+    </div>
+    <div class="grid">
+      <div id="card"></div>
+      <div class="panel"><div class="panel-head"><h2>Pins</h2></div><div id="io"></div></div>
+    </div>
+  </main>
+</div>
+<dialog class="dialog" id="dlg" aria-label="Settings">
+  <p>Nothing to set here.</p>
+  <div class="row"><button type="button" class="btn" id="dlg-toast">Say something</button><button type="button" class="btn" data-dismiss id="dlg-close">Close</button></div>
+</dialog>
+<script>
+  const t0 = Date.now();
+  const draw = () => { Dash.render('ip', Dash.maskIps('192.0.2.7')); Dash.render('money', Dash.mask('1,234.50')); };
+  draw();
+  Dash.privacy.onChange(draw);
+  Dash.render('card', Dash.device({ id: 'b', name: 'shed-2', kind: 'ESP32', lastSeen: t0, uptime: 3600 },
+    { readings: [{ label: 'Air', value: 21.5, unit: '°C', at: t0, staleAfter: 120e3 }] }));
+  window.pins = Dash.pins('io', { label: 'Port', onSet: (pin, value) => new Promise((ok) => setTimeout(() => ok(value), 50)),
+    pins: [{ name: 'GPIO2', label: 'LED', mode: 'out', value: 0 }, { name: 'GPIO4', label: 'Door', mode: 'in', value: 1 }] });
+  document.getElementById('open-dlg').addEventListener('click', () => document.getElementById('dlg').showModal());
+  document.getElementById('dlg-toast').addEventListener('click', () => Dash.toast('Saved'));
+  // a toast on the page, then a dialog the page opens itself: the toast goes up into the dialog
+  document.getElementById('toast-open').addEventListener('click', () => { Dash.toast('Working', { ms: 8000 }); document.getElementById('dlg').showModal(); });
+  document.getElementById('dlg').addEventListener('toggle', (e) => { e.target.dataset.toggles = Number(e.target.dataset.toggles || 0) + 1; });
+  // (after the kit's own listener for it, which is on the document, capturing: the checks wait for this)
+  document.getElementById('dlg').addEventListener('close', (e) => { e.target.dataset.closes = Number(e.target.dataset.closes || 0) + 1; });
+</script>
+</body>
+</html>

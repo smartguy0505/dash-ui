@@ -55,6 +55,14 @@ const SHOTS = [
     }
     await tab.mouse.move(1, 790); // (no row lit up by the pointer)
   } },
+  // the made-up board (none here), on a phone: as the Linux box, with the clock moved on by hand
+  { name: 'esp32-phone', page: 'examples/esp32/index.html', phone: true, async do(tab) {
+    for (let i = 1; i <= 40; i++) {
+      await tab.clock.setFixedTime(new Date(Date.parse('2026-11-25T09:41:00Z') + i * 3000));
+      await tab.evaluate(() => poller.now());
+      await tab.waitForTimeout(20);
+    }
+  } },
   { name: 'overview-phone', page: 'examples/overview.html', phone: true },
   { name: 'portfolio-phone', page: 'examples/portfolio.html', phone: true },
   { name: 'fleet-phone', page: 'examples/fleet.html', phone: true },

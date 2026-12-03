@@ -2,6 +2,14 @@
 
 Dashboards keep a copy of `dash.css` and `dash.js`; the first line of each file says which version it is. Versions only add things: a page that worked with an older copy works the same with a newer one.
 
+## 1.21.0 (2026-12-03)
+
+For pages that a device serves itself. **Not tried on a real board**: the page was tried against a stand-in for one, and the sketch has not been compiled.
+
+- **The small kit**, `small/dash.css` and `small/dash.js`: the parts of the kit a page in a board's flash needs, about 19 KB and 24 KB gzipped (the whole kit: 30 KB and 125 KB). `Dash.esc`, `isNum`, `$`, `on`, `store`, `time`, `fmt`, `pill`, `tag`, `chg`, `stat`, `ago`, `until`, `tone`, `render`, `api`, `poll`, `live`, `toast`, `copy`, `theme`, `lines`, `spark`, `gauge`, `bar`, `meter`, `deviceState`, `signal`, `battery`, `reading`, `device` and `pins`, with what they use; later versions keep all of these. Of the page wiring it keeps the theme, the top bar, hidden values and IPs, the theme and copy buttons, tooltips, menus, popups, a dialog of the page's own, and the sidebar as a rail and as a drawer, by mouse and by key. It is cut out of `dash.js` and `dash.css` by `node tools/small.mjs`, which checks that the pieces put together are `dash.js` again, that each compiles alone, and that nothing kept names what was left out; `--why` says why each piece is in. The tests check that its builders give what the whole kit's do, and that a page looks and behaves the same with either.
+- `examples/esp32/`: an ESP32's own page (name, chip, firmware, address, Wi-Fi signal, uptime, memory now and at the least, readings), read-only. `index.html` uses the small kit; `index.html.gz` and `page.h` are the same page with both files in it, gzipped (about 45 KB), for the board's flash; `esp32.ino` serves it with `Content-Encoding: gzip`, and JSON at `GET /status`. Written for arduino-esp32 4.0.0 from its source. Off a board, the page shows made-up numbers and says so, until a board answers.
+- The docs' devices page: the small kit, and an ESP32's own page with what it asks of the board.
+
 ## 1.20.1 (2026-12-02)
 
 Fixes found by using what 1.20.0 added, still with stand-ins only (no real board).

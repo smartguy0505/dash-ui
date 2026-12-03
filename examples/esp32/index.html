@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP32 board · dash-ui example</title>
+<link rel="stylesheet" href="../../small/dash.css">
+<script src="../../small/dash.js"></script>
+</head>
+<body>
+<!-- an ESP32's own page, served by the board itself: what esp32.ino says at GET /status, every 3 s. It uses the small kit
+     (small/dash.css and small/dash.js). node tools/small.mjs puts this page, with both files in it, into index.html.gz and
+     page.h for the board's flash. Opened any other way (no board answers), it shows made-up data and says so.
+     It only reads: there is no button here that changes anything on the board. -->
+<header class="topbar">
+  <div class="brand"><span class="mark">esp</span><h1>ESP32 board</h1></div>
+  <div class="top-right">
+    <div class="seg" role="group" aria-label="Theme"><button type="button" data-theme-set="system">Auto</button><button type="button" data-theme-set="light">Light</button><button type="button" data-theme-set="dark">Dark</button></div>
+    <span id="live"></span>
+  </div>
+</header>
+
+<main class="page">
+<div class="vstack">
+  <div class="callout warn" id="made-up" hidden>
+    <div class="callout-title">Made-up data</div>
+    No board answered at <code>status</code>, so this is a board that doesn’t exist. Put <code>esp32.ino</code> and <code>page.h</code> on an ESP32 and open its address.
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="grid">
+    <div id="card"></div>
+    <div class="panel"><div class="panel-head"><h2>Memory</h2><span class="sub" id="heap-sub"></span></div><div class="gauges" id="gauges"></div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel"><div class="panel-head"><h2>Free memory</h2><span class="sub">since this page opened</span></div><div id="heap-line"></div></div>
+    <div class="panel"><div class="panel-head"><h2>Wi-Fi signal</h2><span class="sub">since this page opened</span></div><div id="rssi-line"></div></div>
+  </div>
+</div>
+</main>
+
+<script>
+  const kb = (n) => `${Dash.fmt.num(n / 1024, n < 10240 ? 1 : 0)} KB`;
+  const heapPoints = [], rssiPoints = [], KEEP = 1200; // an hour at one answer every 3 s
+  let madeUp = false, answered = false;
+
+  // a board that doesn't exist, for when none answers
+  const t0 = Date.now();
+  let low = 151000;
+  const fake = () => {
+    const s = (Date.now() - t0) / 1000, free = Math.round(188000 + 9000 * Math.sin(s / 40) - Math.random() * 3000);
+    low = Math.min(low, free);
+    return { name: 'greenhouse-1', model: 'ESP32-S3', firmware: '1.0.0', sdk: 'v5.5', ip: '192.0.2.40',
+      rssi: Math.round(-62 + 4 * Math.sin(s / 30) - Math.random() * 3), uptime: 93784 + Math.round(s),
+      heap: { free, min: low, total: 327680 }, readings: [{ label: 'Chip', value: +(41 + 1.5 * Math.sin(s / 50)).toFixed(1), unit: '°C' }] };
+  };
+
+  const keep = (list, point) => { list.push(point); if (list.length > KEEP) list.shift(); };
+
+  const draw = (st) => {
+    const now = Date.now(), heap = st.heap || {};
+    const readings = (st.readings || []).map((r) => ({ ...r, warn: r.unit === '°C' ? [null, 70] : undefined, bad: r.unit === '°C' ? [null, 85] : undefined }));
+    Dash.render('card', Dash.device({ id: 'board', name: st.name, kind: 'ESP32', model: st.model, firmware: st.firmware, ip: st.ip,
+      signal: st.rssi, uptime: st.uptime, lastSeen: now }, { heading: 2, readings }));
+    Dash.render('stats', [
+      Dash.stat('Up for', Dash.fmt.dur((st.uptime || 0) * 1000), { note: 'since the last start' }),
+      Dash.stat('Free memory', heap.free != null ? kb(heap.free) : '—', { note: heap.total ? `of ${kb(heap.total)}` : '' }),
+      Dash.stat('Least free', heap.min != null ? kb(heap.min) : '—', { note: 'since the last start' }),
+      Dash.stat('Wi-Fi', st.rssi != null ? `${Dash.fmt.num(st.rssi, 0)} dBm` : '—', { note: st.sdk ? `ESP-IDF ${st.sdk}` : '' }),
+    ].join(''));
+    Dash.render('heap-sub', heap.total ? `${kb(heap.total)} in all` : '');
+    const used = (free) => (heap.total ? (heap.total - free) / heap.total : null);
+    Dash.render('gauges', heap.total ? [
+      Dash.gauge(used(heap.free), { name: 'In use now', sub: `${kb(heap.free)} free` }),
+      Dash.gauge(used(heap.min), { name: 'At most', sub: `${kb(heap.min)} free at the least` }),
+    ].join('') : '<div class="empty">The board didn’t say how much memory it has.</div>');
+    if (heap.free != null) keep(heapPoints, [now, Math.round(heap.free / 102.4) / 10]);
+    if (st.rssi != null) keep(rssiPoints, [now, st.rssi]);
+    Dash.lines('heap-line', [{ label: 'Free', points: heapPoints }], { label: 'Free memory', format: (v) => `${Dash.fmt.num(v, 0)} KB`, min: 0 });
+    Dash.lines('rssi-line', [{ label: 'Signal', points: rssiPoints }], { label: 'Wi-Fi signal', format: (v) => `${Dash.fmt.num(v, 0)} dBm`, min: -100, max: -30 });
+  };
+
+  const refresh = async () => {
+    let st;
+    try {
+      st = await Dash.api('status');
+    } catch (err) {
+      if (!answered && (err.status === 404 || !err.status)) { // no board here (yet): the made-up one, and asked again next time
+        madeUp = true;
+        document.getElementById('made-up').hidden = false;
+        return draw(fake());
+      }
+      throw err; // (a board that answered before and doesn't now: Dash.poll says so, and keeps asking)
+    }
+    if (madeUp) { // a board after all (it was starting, say): its own numbers from now on
+      madeUp = false;
+      document.getElementById('made-up').hidden = true;
+      heapPoints.length = rssiPoints.length = 0;
+    }
+    answered = true;
+    draw(st);
+  };
+  const poller = Dash.poll(refresh, 3000, { live: 'live' });
+</script>
+</body>
+</html>
