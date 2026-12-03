@@ -5856,12 +5856,13 @@ let reference;
     } catch (e) { check('1.21 small kit: ' + name, false, 'threw ' + String(e && e.message).split('\n')[0]); }
     clearTimeout(t);
   };
-  // a tab; with kit 'whole', the whole kit is sent where the page asks for small/dash.css and small/dash.js
+  // a tab; with kit 'whole', the whole kit is sent where the page asks for small/dash.css and small/dash.js: the
+  // repository's, also with KIT=, since small/ is made from it (a change tried with KIT= is checked by the other parts)
   const opened = [];
   const tabOf = async ({ kit: which = 'small', width = 1100, height = 800, ...more } = {}) => {
     const ctx = await browser.newContext({ viewport: { width, height }, locale: 'en-US', reducedMotion: 'reduce', ...more });
     opened.push(ctx);
-    if (which === 'whole') for (const f of ['dash.css', 'dash.js']) await ctx.route(`**/small/${f}`, (r) => r.fulfill({ path: join(kit, f), contentType: TYPES[extname(f)] }));
+    if (which === 'whole') for (const f of ['dash.css', 'dash.js']) await ctx.route(`**/small/${f}`, (r) => r.fulfill({ path: join(root, f), contentType: TYPES[extname(f)] }));
     const tab = await ctx.newPage();
     tab.setDefaultTimeout(8000);
     tab.errs = [];

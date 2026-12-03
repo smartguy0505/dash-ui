@@ -12,7 +12,8 @@
    Dash.pager, …), with one stand-in: mayClose (no Dash.unsaved here). Of the page wiring it keeps the theme, the top
    bar, hidden values and IPs, the eye, the theme and copy buttons, tooltips, menus, popups, a dialog of the page's
    own, and the sidebar (as a rail, and as a drawer), by mouse and by key. small/dash.css also has the looks of some
-   parts whose script is left out (number steppers, sliders, drop zones, code fields): those need the whole kit. */
+   parts whose script is left out (number steppers, sliders, drop zones, code fields, a password's Show button):
+   those need the whole kit. */
 (function (root) {
   'use strict';
   const hasDom = typeof document !== 'undefined';

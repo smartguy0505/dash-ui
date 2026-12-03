@@ -33,7 +33,7 @@ export const KEEP = [
 ];
 // the statements of the page wiring that stay (a piece of the text of each, found once): all that serves what is kept,
 // by mouse, finger and key. The others are for parts that aren't here: forms, unsaved changes, the richer fields, number
-// steppers, sliders, drop zones, codes, Dash.bars' readout. (A statement that declares nothing nobody asks for: so it is
+// steppers, a password's Show button, sliders, drop zones, codes, Dash.bars' readout. (A statement that declares nothing nobody asks for: so it is
 // listed here, or it is gone. node tools/small.mjs --why lists the wiring it keeps.)
 const WIRING = [
   'Dash.theme.apply(); // before first paint',
@@ -269,7 +269,7 @@ ${wrap(`It has Dash.${KEEP.join(', Dash.')}: those it keeps in later versions. W
   [...why.keys()].filter((p) => p.dash && !KEEP.includes(p.dash)).map((p) => p.dash).join(', Dash.')}), ${why.size} of the ${
   all.filter((p) => !p.aside).length} pieces of dash.js, without their comments. The rest is left out whole (Dash.${
   left.filter((n) => !KEEP.includes(n) && ![...why.keys()].some((p) => p.dash === n)).slice(0, 10).join(', Dash.')}, …), with one stand-in: ${
-  STUBS.map((x) => x.name).join(', ')} (no Dash.unsaved here). Of the page wiring it keeps the theme, the top bar, hidden values and IPs, the eye, the theme and copy buttons, tooltips, menus, popups, a dialog of the page's own, and the sidebar (as a rail, and as a drawer), by mouse and by key. small/dash.css also has the looks of some parts whose script is left out (number steppers, sliders, drop zones, code fields): those need the whole kit.`)} */
+  STUBS.map((x) => x.name).join(', ')} (no Dash.unsaved here). Of the page wiring it keeps the theme, the top bar, hidden values and IPs, the eye, the theme and copy buttons, tooltips, menus, popups, a dialog of the page's own, and the sidebar (as a rail, and as a drawer), by mouse and by key. small/dash.css also has the looks of some parts whose script is left out (number steppers, sliders, drop zones, code fields, a password's Show button): those need the whole kit.`)} */
 ` + opening + kept(top).map((p) => p.out ?? p.text).join('') + wiringHead + kept(wired).map((p) => p.text).join('') + tail;
 
 // code alone: strings, regular expressions and comments out, a template's \${…} kept
